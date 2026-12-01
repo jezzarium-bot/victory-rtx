@@ -493,6 +493,7 @@ pub(super) fn bury_lag() -> u64 {
 /// numbers come in order, but for threads that overtake each other: one of
 /// those is dropped a little later than it could be.
 pub(super) fn bury(finished: u64) {
+    crate::shadow::rebar::retire_global_rebar(finished);
     let finished = finished.saturating_sub(bury_lag());
     let done: Vec<(u64, Retired)> = {
         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());

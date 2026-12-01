@@ -66,9 +66,7 @@ pub(crate) struct SubmitConfig {
 pub(crate) struct MemoryConfig {
     #[allow(dead_code)]
     pub(crate) hybrid_uma: bool,
-    #[allow(dead_code)]
     pub(crate) rebar_ring_mb: u64,
-    #[allow(dead_code)]
     pub(crate) rebar_scratch: bool,
     pub(crate) inplace_level: u8,
     pub(crate) inplace_probe: u8,

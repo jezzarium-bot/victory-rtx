@@ -379,9 +379,9 @@ impl Shadow {
     }
 }
 
-mod policy;
+pub(crate) mod policy;
 mod readback;
-mod rebar;
+pub(crate) mod rebar;
 mod refresh;
 mod vram;
 

@@ -307,10 +307,25 @@ pub(super) fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
         ALIVE[5].fetch_add(1, Ordering::Relaxed);
         return Some(chunk);
     }
-    let (buffer, data) = if scratch_wb() {
-        host.writeback_upload_buffer(size).or_else(|| host.upload_buffer(size))?
+    let rebar_wanted = crate::config::get().memory.rebar_scratch && host.mapped_card_memory();
+    let (buffer, data) = if rebar_wanted
+        && let Some((buf, ptr)) = host.mapped_card_buffer(size, false)
+    {
+        static LOGGED: std::sync::Once = std::sync::Once::new();
+        LOGGED.call_once(|| {
+            tracing::info!(size, "host scratch chunks backed by Tier 2 ReBAR GPU_UPLOAD heap");
+        });
+        crate::shadow::policy::note_rebar_scratch(size);
+        (buf, ptr)
     } else {
-        host.upload_buffer(size)?
+        if rebar_wanted {
+            crate::shadow::policy::note_rebar_fallback();
+        }
+        if scratch_wb() {
+            host.writeback_upload_buffer(size).or_else(|| host.upload_buffer(size))?
+        } else {
+            host.upload_buffer(size)?
+        }
     };
     name(&buffer, || "list scratch".into());
     // SAFETY: a live buffer.
