@@ -390,6 +390,7 @@ mod budget;
 mod device;
 mod late;
 mod record;
+pub(crate) mod recorder_pool;
 mod retire;
 mod submit;
 

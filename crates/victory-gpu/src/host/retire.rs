@@ -494,6 +494,7 @@ pub(super) fn bury_lag() -> u64 {
 /// those is dropped a little later than it could be.
 pub(super) fn bury(finished: u64) {
     crate::shadow::rebar::retire_global_rebar(finished);
+    crate::host::recorder_pool::reclaim_global_direct(finished);
     let finished = finished.saturating_sub(bury_lag());
     let done: Vec<(u64, Retired)> = {
         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());

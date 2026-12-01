@@ -220,7 +220,7 @@ impl Front {
         if self.words.is_empty() {
             return;
         }
-        let fresh = held(&WORDS).pop().unwrap_or_else(|| Vec::with_capacity(CHUNK + 256));
+        let fresh = take_words();
         let words = std::mem::replace(&mut self.words, fresh);
         CHUNKS.fetch_add(1, Relaxed);
         let schedule = {
@@ -420,11 +420,60 @@ impl Drop for Recording {
     }
 }
 
+const TL_WORDS_CAP: usize = 8;
+
+thread_local! {
+    /// Per-thread word buffer cache so recording threads do not contend on `WORDS`.
+    static TL_WORDS: std::cell::RefCell<Vec<Vec<u64>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn take_words() -> Vec<u64> {
+    if let Some(buf) = TL_WORDS.with(|tl| tl.borrow_mut().pop()) {
+        return buf;
+    }
+    let mut batch: Vec<Vec<u64>> = {
+        let mut words = held(&WORDS);
+        let n = words.len().min(4);
+        let start = words.len() - n;
+        words.drain(start..).collect()
+    };
+    if let Some(first) = batch.pop() {
+        if !batch.is_empty() {
+            TL_WORDS.with(|tl| {
+                let mut tl = tl.borrow_mut();
+                for buf in batch {
+                    if tl.len() < TL_WORDS_CAP {
+                        tl.push(buf);
+                    }
+                }
+            });
+        }
+        return first;
+    }
+    Vec::with_capacity(CHUNK + 256)
+}
+
 fn give_back(streams: Vec<Vec<u64>>) {
+    let mut spill = Vec::new();
+    TL_WORDS.with(|tl| {
+        let mut tl = tl.borrow_mut();
+        for mut s in streams {
+            if s.capacity() <= 16 * CHUNK {
+                s.clear();
+                if tl.len() < TL_WORDS_CAP {
+                    tl.push(s);
+                } else {
+                    spill.push(s);
+                }
+            }
+        }
+    });
+    if spill.is_empty() {
+        return;
+    }
     let mut words = held(&WORDS);
-    for mut s in streams {
-        if words.len() < 1024 && s.capacity() <= 16 * CHUNK {
-            s.clear();
+    for s in spill {
+        if words.len() < 1024 {
             words.push(s);
         }
     }
@@ -1224,5 +1273,30 @@ mod tests {
         assert_eq!(slot[1], 99);
         assert_eq!(kept[1], 2);
         assert_eq!(record(0), [0; RECORD]);
+    }
+
+    #[test]
+    fn thread_local_words_cache_reuses_and_bounds_capacity() {
+        let mut batch = Vec::new();
+        for _ in 0..(TL_WORDS_CAP + 3) {
+            let mut v = Vec::with_capacity(CHUNK + 256);
+            v.push(42);
+            batch.push(v);
+        }
+        let oversized = Vec::with_capacity(17 * CHUNK);
+        batch.push(oversized);
+
+        give_back(batch);
+
+        TL_WORDS.with(|tl| {
+            let tl = tl.borrow();
+            assert_eq!(tl.len(), TL_WORDS_CAP);
+            assert!(tl.iter().all(|v| v.is_empty() && v.capacity() <= 16 * CHUNK));
+        });
+
+        for _ in 0..TL_WORDS_CAP {
+            let v = take_words();
+            assert!(v.is_empty() && v.capacity() >= CHUNK + 256);
+        }
     }
 }

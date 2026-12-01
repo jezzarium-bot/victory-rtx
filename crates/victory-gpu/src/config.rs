@@ -59,6 +59,8 @@ pub(crate) struct SubmitConfig {
     pub(crate) fresh_open: bool,
     pub(crate) card_steps: u32,
     pub(crate) card_steps_join: usize,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) recorder_pool_cap: usize,
 }
 
 /// Windows unified-memory, VRAM shadow, ReBAR, and budget settings.
@@ -319,6 +321,11 @@ impl GpuConfig {
                     s("VICTORY_CARD_STEPS_JOIN", &mut var).as_deref(),
                 )
                 .unwrap_or(4096),
+                recorder_pool_cap: parse_num::<usize>(
+                    s("VICTORY_RECORDER_POOL_CAP", &mut var).as_deref(),
+                )
+                .unwrap_or(64)
+                .clamp(4, 256),
             },
             memory: MemoryConfig {
                 hybrid_uma,
