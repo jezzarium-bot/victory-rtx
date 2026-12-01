@@ -64,6 +64,12 @@ pub(crate) struct SubmitConfig {
 /// Windows unified-memory, VRAM shadow, ReBAR, and budget settings.
 #[derive(Debug, Clone)]
 pub(crate) struct MemoryConfig {
+    #[allow(dead_code)]
+    pub(crate) hybrid_uma: bool,
+    #[allow(dead_code)]
+    pub(crate) rebar_ring_mb: u64,
+    #[allow(dead_code)]
+    pub(crate) rebar_scratch: bool,
     pub(crate) inplace_level: u8,
     pub(crate) inplace_probe: u8,
     pub(crate) inplace_mb: Option<u64>,
@@ -237,7 +243,23 @@ impl GpuConfig {
             Some("1") => 1,
             _ => 2,
         };
-        let gpu_detile_raw = s("VICTORY_GPU_DETILE", &mut var).unwrap_or_else(|| "0".to_owned());
+        let hybrid_uma = asked("VICTORY_HYBRID_UMA", &mut var);
+        let rebar_ring_mb = parse_num::<u64>(s("VICTORY_REBAR_RING_MB", &mut var).as_deref())
+            .unwrap_or(128)
+            .clamp(16, 512);
+        let rebar_scratch = match s("VICTORY_REBAR_SCRATCH", &mut var).as_deref() {
+            Some("1") => true,
+            Some("0") => false,
+            _ => hybrid_uma,
+        };
+        let upload_queue_min_bytes = match s("VICTORY_UPLOAD_QUEUE", &mut var) {
+            Some(v) => parse_upload_queue_bytes(Some(v.as_str())),
+            None if hybrid_uma => Some(4 << 20),
+            None => None,
+        };
+
+        let gpu_detile_raw = s("VICTORY_GPU_DETILE", &mut var)
+            .unwrap_or_else(|| if hybrid_uma { "1" } else { "0" }.to_owned());
         let gpu_detile = match gpu_detile_raw.as_str() {
             "1" => DetileMode::On,
             "alt" => DetileMode::Alternate,
@@ -264,9 +286,7 @@ impl GpuConfig {
                 under_words: send_own && on("VICTORY_UNDER_WORDS", &mut var),
                 send_bar: asked("VICTORY_SEND_BAR", &mut var),
                 send_wb: asked("VICTORY_SEND_WB", &mut var),
-                upload_queue_min_bytes: parse_upload_queue_bytes(
-                    s("VICTORY_UPLOAD_QUEUE", &mut var).as_deref(),
-                ),
+                upload_queue_min_bytes,
                 wide_refresh,
                 wide_fills: on("VICTORY_WIDE_FILLS", &mut var) && wide_refresh,
                 wide_textures: on("VICTORY_WIDE_TEXTURES", &mut var) && wide_refresh,
@@ -300,6 +320,9 @@ impl GpuConfig {
                 .unwrap_or(4096),
             },
             memory: MemoryConfig {
+                hybrid_uma,
+                rebar_ring_mb,
+                rebar_scratch,
                 inplace_level: parse_num::<u8>(s("VICTORY_INPLACE", &mut var).as_deref()).unwrap_or(0),
                 inplace_probe: parse_num::<u8>(s("VICTORY_INPLACE_PROBE", &mut var).as_deref())
                     .unwrap_or(0),
@@ -414,6 +437,9 @@ mod tests {
         assert!(cfg.submit.prelude_pool);
 
         assert_eq!(cfg.memory.inplace_level, 0);
+        assert!(!cfg.memory.hybrid_uma);
+        assert_eq!(cfg.memory.rebar_ring_mb, 128);
+        assert!(!cfg.memory.rebar_scratch);
         assert!(!cfg.memory.port_constants);
         assert!(!cfg.memory.wc_bar);
 
@@ -468,5 +494,33 @@ mod tests {
         assert!(parse_wide_refresh(Some("1"), Some(1)));
         assert!(!parse_wide_refresh(Some("0"), Some(16)));
         assert!(parse_wide_refresh(Some("auto"), Some(4)));
+    }
+
+    #[test]
+    fn hybrid_uma_enables_coordinated_defaults_and_respects_overrides() {
+        let cfg = GpuConfig::from_lookup(|k| match k {
+            "VICTORY_HYBRID_UMA" => Some("1".to_owned()),
+            _ => None,
+        });
+        assert!(cfg.memory.hybrid_uma);
+        assert!(cfg.memory.rebar_scratch);
+        assert_eq!(cfg.memory.rebar_ring_mb, 128);
+        assert_eq!(cfg.submit.upload_queue_min_bytes, Some(4 << 20));
+        assert_eq!(cfg.texture.gpu_detile, DetileMode::On);
+        assert_eq!(cfg.texture.gpu_detile_raw, "1");
+
+        let overridden = GpuConfig::from_lookup(|k| match k {
+            "VICTORY_HYBRID_UMA" => Some("1".to_owned()),
+            "VICTORY_UPLOAD_QUEUE" => Some("0".to_owned()),
+            "VICTORY_GPU_DETILE" => Some("0".to_owned()),
+            "VICTORY_REBAR_SCRATCH" => Some("0".to_owned()),
+            "VICTORY_REBAR_RING_MB" => Some("9999".to_owned()),
+            _ => None,
+        });
+        assert!(overridden.memory.hybrid_uma);
+        assert!(!overridden.memory.rebar_scratch);
+        assert_eq!(overridden.memory.rebar_ring_mb, 512);
+        assert_eq!(overridden.submit.upload_queue_min_bytes, None);
+        assert_eq!(overridden.texture.gpu_detile, DetileMode::Off);
     }
 }
