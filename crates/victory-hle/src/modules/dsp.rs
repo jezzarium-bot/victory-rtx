@@ -85,7 +85,7 @@ pub struct Stream {
     channels: u32,
     status: Box<Status>,
     /// Set for a stream whose convolution is computed.
-    convolver: Option<convolve::Convolver>,
+    convolver: Option<convolve::StreamConvolver>,
 }
 
 /// One block of work.
@@ -173,9 +173,18 @@ pub extern "system" fn XDspActivate(
     }
     let (kind, options, frames, channels) = (desc.kind, desc.options, desc.frames, desc.channels);
     let (ir, ir_floats) = (desc.ir, desc.ir_floats);
-    let convolver = if convolve_on() && kind == CONVOLUTION && channels == 1 && frames == 0x400 && !ir.is_null() {
+    let convolver = if convolve_on()
+        && kind == CONVOLUTION
+        && matches!(channels, 1 | 2)
+        && matches!(frames, 0x200 | 0x400)
+        && !ir.is_null()
+    {
         // SAFETY: the title's description says the impulse response holds this many floats.
-        convolve::Convolver::new(unsafe { std::slice::from_raw_parts(ir, ir_floats as usize) })
+        convolve::StreamConvolver::new(
+            frames,
+            channels,
+            unsafe { std::slice::from_raw_parts(ir, ir_floats as usize) },
+        )
     } else {
         None
     };
@@ -247,7 +256,8 @@ pub extern "system" fn XDspSubmitCommand(
         let (input, output) = unsafe {
             (std::slice::from_raw_parts(command.input, samples), std::slice::from_raw_parts_mut(command.output, samples))
         };
-        convolver.process(input, output, command.gains[0] * gain());
+        let g = gain();
+        convolver.process(input, output, [command.gains[0] * g, command.gains[1] * g]);
     } else if !command.output.is_null() {
         // SAFETY: the title's output buffer holds one block of the stream.
         unsafe { std::ptr::write_bytes(command.output, 0, samples) };
@@ -378,6 +388,61 @@ mod tests {
         for n in 2..0x400 {
             let want = input[n - 2] * 0.5 * gain();
             assert!((output[n] - want).abs() < 1e-4, "sample {n}: {} vs {want}", output[n]);
+        }
+        assert_eq!(XDspDeactivate(stream), S_OK);
+        assert_eq!(XDspDisconnect(dsp), S_OK);
+    }
+
+    #[test]
+    fn stereo_512_and_1024_convolution_streams_roundtrip() {
+        let mut base = vec![0u8; 0x10_0000];
+        let mut dsp = std::ptr::null_mut();
+        assert_eq!(
+            XDspConnectWithMaximumStreamLimit(base.as_mut_ptr().cast(), 0x10_0000, 24, 0x80, 1, &mut dsp),
+            S_OK
+        );
+
+        let ir_l = [0.0, 0.5];
+        let ir_r = [0.0, 0.0, 0.25];
+        let mut dual_ir = convolve::layout_for(0x200, &ir_l);
+        dual_ir.extend_from_slice(&convolve::layout_for(0x200, &ir_r));
+        let desc = StreamDesc {
+            kind: CONVOLUTION,
+            options: 2,
+            frames: 0x200,
+            channels: 2,
+            ir_floats: dual_ir.len() as u32,
+            ir: dual_ir.as_ptr(),
+        };
+        let (mut status, mut stream) = (std::ptr::null(), std::ptr::null_mut());
+        assert_eq!(XDspActivate(dsp, &desc, &mut status, &mut stream), S_OK);
+        let mut input = vec![0f32; 0x400];
+        for i in 0..0x200 {
+            input[i] = (i % 5) as f32 / 5.0;
+            input[0x200 + i] = (i % 7) as f32 / 7.0;
+        }
+        let mut output = vec![0f32; 0x400];
+        let command = Command {
+            gains: [1.0, 0.5],
+            input: input.as_ptr(),
+            output: output.as_mut_ptr(),
+            reserved: 0,
+        };
+        let mut ticket = 0;
+        assert_eq!(XDspSubmitCommand(stream, &command, &mut ticket), S_OK);
+        for n in 2..0x200 {
+            let want_l = input[n - 1] * 0.5 * gain();
+            let want_r = input[0x200 + n - 2] * 0.25 * 0.5 * gain();
+            assert!(
+                (output[n] - want_l).abs() < 2e-3,
+                "L sample {n}: {} vs {want_l}",
+                output[n]
+            );
+            assert!(
+                (output[0x200 + n] - want_r).abs() < 2e-3,
+                "R sample {n}: {} vs {want_r}",
+                output[0x200 + n]
+            );
         }
         assert_eq!(XDspDeactivate(stream), S_OK);
         assert_eq!(XDspDisconnect(dsp), S_OK);
