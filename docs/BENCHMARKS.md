@@ -107,12 +107,8 @@ Measured on Intel Core i5-12600KF (6c/12t) + RTX 5070 Ti via `cargo run --releas
 
 Runs launched against `game_scarlett_master.exe` (`--console series-s`, `--profile diag`) using `scripts/capture-run.ps1`:
 
-| Metric | `phase3-hybrid` (45 s, `HYBRID_UMA=1`) | `phase3-hybrid-thin` (25 s, `+THIN=1`) | Delta |
-| --- | ---: | ---: | --- |
-| Frames Captured | `1,380` (`42.37 s`) | `690` (`23.7 s`) | - |
-| Mean FPS / 1%-Low FPS (p99) | `32.57` / `28.40` | `29.09` / `29.60` | 1%-low **+4.2% (better)** |
-| Frame Time p50 / p95 / p99 (ms) | `33.18` / `33.72` / `35.21` | `33.21` / `33.70` / `33.79` | p99 **-4.0% (better)** |
-| Dropped Draws | `0` | `0` | Clean |
-| Journal Fast-Path Hit % | `99.8%` | `99.6%` | Nearly zero shard lock contention |
-| Root/IA Draw Dedup % | `26.9%` | `26.6%` | Observed during 2D UI intro |
-| Peak VRAM / Budget (MiB) | `2,062 / 15,227` | `2,068 / 15,227` | Healthy headroom (`min free RAM ~14.5 GiB`) |
+| Run (`scripts/capture-run.ps1`) | Frames (Time) | Mean / 1%-Low FPS | Frame Time p50 / p95 / p99 (ms) | Dropped Draws | Journal Fast-Path / Dedup | Peak VRAM / Budget (MiB) | Tiers L0 / ReBAR / VRAM (MiB) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `phase3-hybrid` (45 s, `HYBRID_UMA=1`) | `1,380` (`42.37 s`) | `32.57` / `28.40` | `33.18` / `33.72` / `35.21` | `0` | `99.8%` / `26.9%` | `2,062 / 15,227` | `0.0 / 0.0 / 174.0` |
+| `phase3-hybrid-thin` (25 s, `+THIN=1`) | `690` (`23.7 s`) | `29.09` / `29.60` | `33.21` / `33.70` / `33.79` | `0` | `99.6%` / `26.6%` | `2,068 / 15,227` | `0.0 / 0.0 / 174.0` |
+| `phase3-3d-story` (90 s, `+THIN=1`, `-AutoStory`) | `1,440` (`77.28 s`) | `18.63` / `1.95` *(warmup)* | `33.26` / `34.00` / `514.04` | `11,069` *(3D PSO warmup)* | `8.6%` / `22.2%` | `11,523 / 15,227` (`min free RAM 4,756`) | `0.0 / 522.6 / 403.6` |

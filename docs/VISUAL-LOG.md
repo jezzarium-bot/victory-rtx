@@ -23,12 +23,16 @@ Every captured PNG (`frame-*.png`) is automatically decoded and checked for:
 | --- | --- | --- | --- | ---: | --- | --- |
 | 2026-11-30 | `phase3-hybrid` | `1e6e579` + Phase 3.4 | `--profile diag`, `VICTORY_HYBRID_UMA=1` | 1,380 frames (`960x540` PNGs) | **OK** (`0` dropped draws, `0.00%` magenta) | Clean boot through black loading (`frames 1..160`) into `ACCOUNT PICKER (Y) PLAYER (A)` UI (`mean_luma=33.2`, `std=8.2`). Sharp glyph/button rendering. |
 | 2026-11-30 | `phase3-hybrid-thin` | `1e6e579` + Phase 3.4 | `--profile diag`, `VICTORY_HYBRID_UMA=1`, `VICTORY_THIN=1` | 690 frames (`960x540` PNGs) | **OK** (`MAE=0.00`, `PSNR=99.00 dB` steady state) | Reached Account Picker UI ~48 frames earlier (`frame-176`); pixel-identical output (`frames 240..688`), 1%-low FPS improved `+4.2%`. |
+| 2026-11-30 | `phase3-3d-story` | `32f5ddb` | `--profile diag`, `HYBRID_UMA=1`, `THIN=1`, `-AutoStory` | 1,440 frames (`960x540` PNGs, 90 s) | **OK** (entered 3D cutscene at frame ~1427) | `VICTORY_AUTO_INPUT` cleanly navigated Account Picker → Leonida splash (`frame-480`) → `R*` splash (`frame-630`) → Lucia loading art (`frame-1080`) → 3D car interior cutscene (`frame-1431`, sunset light + depth bokeh). |
 
 ### Live Visual Inspection Notes (`phase3-hybrid` & `phase3-hybrid-thin`)
 
 - **`frame-1.png` – `frame-160.png`**: Expected initial splash/pre-swapchain black frames (`BLACK_FRAME`, 0 dropped draws).
 - **`frame-240.png` – `frame-1380.png` (`phase3-hybrid`) & `frame-176.png` – `frame-688.png` (`phase3-hybrid-thin`)**: Direct inspection of PNG captures confirmed clean dark slate UI backdrop with sharp white `ACCOUNT PICKER (Y) PLAYER (A)` button prompt at bottom-right (`0.1%` black, `0.1%` bright text highlights, `0.00%` magenta/NaN artifacts).
-- **Feedback-Loop Finding**: Automated runs idle on the Xbox `Account Picker` prompt without simulated `A`-button input, keeping draw complexity at ~9–11 draws/frame. Phase 4 live testing should optionally send an `A` input or drive saved/replay 3D scenes to capture world geometry & Streamline upscaling visuals.
+- **Feedback-Loop Finding (`phase3-hybrid`)**: Automated runs without input idle on the Xbox `Account Picker` prompt (~9–11 draws/frame). Added `VICTORY_AUTO_INPUT` + `-AutoStory` (`32f5ddb`).
+- **`phase3-3d-story` (90 s Story Mode Entry)**:
+  - Verified full automated navigation through `frame-480.png` (Leonida splash), `frame-630.png` (`R*` neon logo — intentional 0.12% glow), `frame-1080.png` (Lucia loading screen), into **real 3D world geometry at `frame-1431.png`** (3D vehicle interior silhouette + warm sunset bokeh lighting, `0.00%` magenta).
+  - Observed `11,069` initial dropped draws during first-entry 3D pipeline compilation, `Peak VRAM = 11,523 / 15,227 MiB`, and `Min Free RAM = 4,756 MiB` (`ReBAR` Tier 2 streamed `522.6 MiB` cleanly alongside `403.6 MiB` Tier 3 VRAM shadows). Phase 4 adds unified `VramBudget` headroom + host pool trimming and a `120 s` post-Phase-4 3D world capture.
 
 ---
 
