@@ -408,8 +408,24 @@ pub(super) fn sweep() {
     #[cfg(feature = "diagnostics")]
     crate::book::check();
     crate::residency::refresh();
-    if crate::residency::pressured() {
-        trim_spare_chunks();
+    let vb = crate::vram_budget::snapshot();
+    if vb.should_trim_pools() || crate::residency::pressured() {
+        let trim_level = if crate::residency::pressured() && vb.pressure < crate::vram_budget::MemoryPressure::High {
+            crate::vram_budget::MemoryPressure::High
+        } else {
+            vb.pressure
+        };
+        let (freed_scratch, freed_upload) = trim_host_pools(trim_level);
+        if vb.should_evict_textures() || freed_scratch > 0 || freed_upload > 0 {
+            tracing::debug!(
+                headroom_mb = vb.headroom_bytes() >> 20,
+                evict_textures = vb.should_evict_textures(),
+                freed_scratch_mb = freed_scratch >> 20,
+                freed_upload_mb = freed_upload >> 20,
+                pressure = vb.pressure.as_str(),
+                "trimmed host staging pools under memory pressure"
+            );
+        }
     }
     crate::pool::room(host().and_then(|h| h.video_memory()));
     crate::pipeline::trim_library();
@@ -493,8 +509,16 @@ pub(super) fn bury_lag() -> u64 {
 /// numbers come in order, but for threads that overtake each other: one of
 /// those is dropped a little later than it could be.
 pub(super) fn bury(finished: u64) {
+    static BURY_COUNT: AtomicU64 = AtomicU64::new(0);
     crate::shadow::rebar::retire_global_rebar(finished);
     crate::host::recorder_pool::reclaim_global_direct(finished);
+    let seq = BURY_COUNT.fetch_add(1, Ordering::Relaxed);
+    if seq.is_multiple_of(64) {
+        let vb = crate::vram_budget::snapshot();
+        if vb.should_trim_pools() {
+            super::budget::trim_host_pools(vb.pressure);
+        }
+    }
     let finished = finished.saturating_sub(bury_lag());
     let done: Vec<(u64, Retired)> = {
         let mut retired = RETIRED.lock().unwrap_or_else(|e| e.into_inner());

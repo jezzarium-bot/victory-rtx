@@ -281,6 +281,57 @@ impl<T> Spare<T> {
         self.kept.push((thing, size));
         None
     }
+
+    /// Trims kept entries down to `max_bytes`, returning evicted items to drop outside locks.
+    pub(super) fn trim_to(&mut self, max_bytes: u64) -> Vec<(T, u64)> {
+        let mut evicted = Vec::new();
+        while self.bytes > max_bytes {
+            let Some((item, size)) = self.kept.pop() else {
+                self.bytes = 0;
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(size);
+            evicted.push((item, size));
+        }
+        evicted
+    }
+}
+
+/// Computes the idle scratch-chunk cache byte cap for the current pressure band.
+pub(super) fn scratch_pool_limit(
+    pressure: crate::vram_budget::MemoryPressure,
+    cap_bytes: u64,
+    keep_freed: bool,
+    limited_ram: bool,
+) -> u64 {
+    use crate::vram_budget::MemoryPressure;
+    match pressure {
+        MemoryPressure::Critical => 0,
+        MemoryPressure::High => (cap_bytes / 4).min(32 << 20),
+        MemoryPressure::Elevated => (cap_bytes / 2).min(64 << 20),
+        MemoryPressure::Normal => {
+            if keep_freed && !limited_ram {
+                cap_bytes.min(SPARE_KEPT)
+            } else {
+                SPARE_MOST.min(cap_bytes)
+            }
+        }
+    }
+}
+
+/// Computes the idle list-upload staging cache byte cap for the current pressure band.
+pub(super) const fn list_upload_pool_limit(pressure: crate::vram_budget::MemoryPressure) -> u64 {
+    use crate::vram_budget::MemoryPressure;
+    match pressure {
+        MemoryPressure::Critical => 0,
+        MemoryPressure::High => LIST_UPLOAD_POOL_PRESSURED,
+        MemoryPressure::Elevated => LIST_UPLOAD_POOL_LIMIT / 2,
+        MemoryPressure::Normal => LIST_UPLOAD_POOL_LIMIT,
+    }
+}
+
+fn staging_cap_bytes() -> u64 {
+    crate::config::get().memory.staging_pool_cap_mb << 20
 }
 
 /// Scratch chunks no list holds.
@@ -340,22 +391,22 @@ pub(super) fn take_chunk(host: &Host, size: u64) -> Option<Chunk> {
 }
 
 /// A list is done with `chunks` (it was reset after its submissions ran,
-/// or dropped): kept for the next list, or freed past [`SPARE_MOST`] and
-/// without the pool.
+/// or dropped): kept for the next list, or freed past the current pressure
+/// budget and without the pool.
 pub(super) fn give_chunks(chunks: Vec<(Chunk, u64)>) {
     if chunks.is_empty() {
         return;
     }
+    let pressure = crate::vram_budget::cached_pressure();
+    let cap_bytes = staging_cap_bytes();
+    let keep = keep_freed();
+    let limited_ram = crate::residency::limited_host_ram();
+    let limit = scratch_pool_limit(pressure, cap_bytes, keep, limited_ram);
     let mut freed = Vec::new();
     {
         let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
         for (chunk, size) in chunks {
             let back = if scratch_pool() {
-                let limit = if keep_freed() && !crate::residency::limited_host_ram() {
-                    SPARE_KEPT
-                } else {
-                    SPARE_MOST
-                };
                 spare.give(chunk, size, limit)
             } else {
                 Some(chunk)
@@ -377,23 +428,70 @@ pub(super) fn give_chunks(chunks: Vec<(Chunk, u64)>) {
     drop(freed);
 }
 
-/// Drops spare scratch chunks kept idle when host memory is pressured.
-pub(super) fn trim_spare_chunks() {
-    let freed: Vec<(Chunk, u64)> = {
+/// Trims spare scratch chunks, idle list uploads, and cached preludes down to
+/// the byte/object ceilings allowed under `pressure`. Returns `(freed_scratch, freed_upload)`.
+pub(super) fn trim_host_pools(pressure: crate::vram_budget::MemoryPressure) -> (u64, u64) {
+    use crate::vram_budget::MemoryPressure;
+    let scratch_limit = scratch_pool_limit(
+        pressure,
+        staging_cap_bytes(),
+        keep_freed(),
+        crate::residency::limited_host_ram(),
+    );
+    let freed_chunks = {
         let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
-        if spare.kept.is_empty() {
-            return;
-        }
-        spare.bytes = 0;
-        std::mem::take(&mut spare.kept)
+        spare.trim_to(scratch_limit)
     };
-    let count = freed.len() as u64;
-    let bytes: u64 = freed.iter().map(|(_, s)| *s).sum();
-    ALIVE[1].fetch_sub(count, Ordering::Relaxed);
-    ALIVE[2].fetch_sub(bytes, Ordering::Relaxed);
-    ALIVE[3].fetch_sub(count, Ordering::Relaxed);
-    ALIVE[4].fetch_sub(bytes, Ordering::Relaxed);
-    drop(freed);
+    let scratch_count = freed_chunks.len() as u64;
+    let scratch_bytes: u64 = freed_chunks.iter().map(|(_, s)| *s).sum();
+    if scratch_count > 0 {
+        ALIVE[1].fetch_sub(scratch_count, Ordering::Relaxed);
+        ALIVE[2].fetch_sub(scratch_bytes, Ordering::Relaxed);
+        ALIVE[3].fetch_sub(scratch_count, Ordering::Relaxed);
+        ALIVE[4].fetch_sub(scratch_bytes, Ordering::Relaxed);
+        drop(freed_chunks);
+    }
+
+    let upload_limit = list_upload_pool_limit(pressure);
+    let mut upload_bytes = 0u64;
+    let freed_uploads: Vec<ListUpload> = {
+        let mut pool = LIST_UPLOAD_POOL.lock().unwrap_or_else(|e| e.into_inner());
+        let mut evicted = Vec::new();
+        while pool.1 > upload_limit {
+            let Some(item) = pool.0.pop() else {
+                pool.1 = 0;
+                break;
+            };
+            pool.1 = pool.1.saturating_sub(item.size);
+            upload_bytes += item.size;
+            evicted.push(item);
+        }
+        evicted
+    };
+    drop(freed_uploads);
+
+    let prelude_keep = match pressure {
+        MemoryPressure::Critical => Some(16),
+        MemoryPressure::High => Some(64),
+        MemoryPressure::Normal | MemoryPressure::Elevated => None,
+    };
+    if let Some(keep_cap) = prelude_keep {
+        let freed_preludes: Vec<Prelude> = {
+            let mut preludes = super::PRELUDES.lock().unwrap_or_else(|e| e.into_inner());
+            if preludes.len() > keep_cap {
+                preludes.drain(keep_cap..).collect()
+            } else {
+                Vec::new()
+            }
+        };
+        if !freed_preludes.is_empty() {
+            let count = freed_preludes.len() as u64;
+            drop(freed_preludes);
+            super::PRELUDES_ALIVE.fetch_sub(count, Ordering::Relaxed);
+        }
+    }
+
+    (scratch_bytes, upload_bytes)
 }
 
 /// What the host keeps for copies in the card's own memory
@@ -830,11 +928,12 @@ pub(super) fn give_list_uploads(uploads: Vec<ListUpload>) {
     if uploads.is_empty() {
         return;
     }
-    let limit = if crate::residency::pressured() {
-        LIST_UPLOAD_POOL_PRESSURED
+    let pressure = if crate::residency::pressured() {
+        crate::vram_budget::cached_pressure().max(crate::vram_budget::MemoryPressure::High)
     } else {
-        LIST_UPLOAD_POOL_LIMIT
+        crate::vram_budget::cached_pressure()
     };
+    let limit = list_upload_pool_limit(pressure);
     let mut dropped = Vec::new();
     {
         let mut pool = LIST_UPLOAD_POOL.lock().unwrap_or_else(|e| e.into_inner());
@@ -852,4 +951,46 @@ pub(super) fn give_list_uploads(uploads: Vec<ListUpload>) {
     }
     // Drop any excess or externally referenced buffers outside the pool mutex.
     drop(dropped);
+}
+
+#[cfg(test)]
+mod pool_tests {
+    use super::*;
+    use crate::vram_budget::MemoryPressure;
+
+    #[test]
+    fn pressure_limits_scale_across_all_four_bands() {
+        let cap = 256 << 20;
+        assert_eq!(scratch_pool_limit(MemoryPressure::Normal, cap, true, false), cap);
+        assert_eq!(
+            scratch_pool_limit(MemoryPressure::Normal, 512 << 20, false, false),
+            128 << 20
+        );
+        assert_eq!(scratch_pool_limit(MemoryPressure::Elevated, cap, true, false), 64 << 20);
+        assert_eq!(scratch_pool_limit(MemoryPressure::High, cap, true, false), 32 << 20);
+        assert_eq!(scratch_pool_limit(MemoryPressure::Critical, cap, true, false), 0);
+
+        assert_eq!(list_upload_pool_limit(MemoryPressure::Normal), 64 << 20);
+        assert_eq!(list_upload_pool_limit(MemoryPressure::Elevated), 32 << 20);
+        assert_eq!(list_upload_pool_limit(MemoryPressure::High), 16 << 20);
+        assert_eq!(list_upload_pool_limit(MemoryPressure::Critical), 0);
+    }
+
+    #[test]
+    fn spare_trim_to_evicts_excess_bytes_and_tracks_remaining_total() {
+        let mut spare = Spare::new();
+        assert!(spare.give(1u32, 32 << 20, 256 << 20).is_none());
+        assert!(spare.give(2u32, 64 << 20, 256 << 20).is_none());
+        assert!(spare.give(3u32, 32 << 20, 256 << 20).is_none());
+        assert_eq!(spare.bytes, 128 << 20);
+
+        let trimmed_elevated = spare.trim_to(64 << 20);
+        assert_eq!(trimmed_elevated.iter().map(|(_, s)| *s).sum::<u64>(), 96 << 20);
+        assert_eq!(spare.bytes, 32 << 20);
+
+        let trimmed_critical = spare.trim_to(0);
+        assert_eq!(trimmed_critical.len(), 1);
+        assert_eq!(spare.bytes, 0);
+        assert!(spare.kept.is_empty());
+    }
 }

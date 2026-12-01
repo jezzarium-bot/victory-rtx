@@ -6,20 +6,25 @@
 //! into a single pure pressure classification ([`MemoryPressure`]) that host
 //! pools and texture eviction policies consult without circular dependencies.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+
 const MIB: u64 = 1024 * 1024;
 const GIB: u64 = 1024 * 1024 * 1024;
 
+static LAST_PRESSURE: AtomicU8 = AtomicU8::new(0);
+
 /// Discrete memory pressure bands across local VRAM and host physical RAM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[repr(u8)]
 pub(crate) enum MemoryPressure {
     /// Ample local VRAM headroom and host physical RAM (`>= 6 GiB` free).
-    Normal,
+    Normal = 0,
     /// Elevated VRAM (`>= 75%` of effective budget) or RAM below `6 GiB`: trim spare host pools.
-    Elevated,
+    Elevated = 1,
     /// High VRAM (`>= 85%`) or RAM below `4 GiB`: tighten idle texture eviction and trim pools.
-    High,
+    High = 2,
     /// Critical VRAM (`>= 95%`) or RAM below `2 GiB`: aggressive pool reclamation.
-    Critical,
+    Critical = 3,
 }
 
 impl MemoryPressure {
@@ -32,6 +37,20 @@ impl MemoryPressure {
             Self::Critical => "critical",
         }
     }
+
+    const fn from_u8(v: u8) -> Self {
+        match v {
+            1 => Self::Elevated,
+            2 => Self::High,
+            3 => Self::Critical,
+            _ => Self::Normal,
+        }
+    }
+}
+
+/// Zero-syscall cached pressure band updated whenever [`snapshot`] runs.
+pub(crate) fn cached_pressure() -> MemoryPressure {
+    MemoryPressure::from_u8(LAST_PRESSURE.load(Ordering::Relaxed))
 }
 
 /// Point-in-time snapshot of GPU + host memory utilization and headroom.
@@ -50,13 +69,11 @@ pub(crate) struct VramBudgetSnapshot {
 
 impl VramBudgetSnapshot {
     /// Available local VRAM bytes before entering eviction/demotion territory.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const fn headroom_bytes(&self) -> u64 {
         self.vram_headroom
     }
 
     /// True when spare host upload/command/staging pools should be trimmed.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const fn should_trim_pools(&self) -> bool {
         matches!(
             self.pressure,
@@ -65,7 +82,6 @@ impl VramBudgetSnapshot {
     }
 
     /// True when VRAM-backed texture stores should accelerate idle eviction.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const fn should_evict_textures(&self) -> bool {
         matches!(self.pressure, MemoryPressure::High | MemoryPressure::Critical)
     }
@@ -151,7 +167,9 @@ pub(crate) fn snapshot() -> VramBudgetSnapshot {
     } else {
         0
     };
-    evaluate(video_memory, avail_ram, dlss_reserve)
+    let snap = evaluate(video_memory, avail_ram, dlss_reserve);
+    LAST_PRESSURE.store(snap.pressure as u8, Ordering::Relaxed);
+    snap
 }
 
 #[cfg(test)]

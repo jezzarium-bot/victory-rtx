@@ -98,6 +98,10 @@ pub(crate) struct MemoryConfig {
     /// `VICTORY_HYBRID_UMA=1` or active Streamline, else `0`).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) dlss_reserve_mb: u64,
+    /// Hard cap on kept idle scratch staging chunks (`VICTORY_STAGING_POOL_MB`,
+    /// default `256` under `VICTORY_HYBRID_UMA=1` else `512`, clamped `32..=1024`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) staging_pool_cap_mb: u64,
 }
 
 /// CPU dirty-page tracking (`MEM_WRITE_WATCH` + `PAGE_READONLY` guards).
@@ -407,6 +411,11 @@ impl GpuConfig {
                     }
                 })
                 .min(4096),
+                staging_pool_cap_mb: parse_num::<u64>(
+                    s("VICTORY_STAGING_POOL_MB", &mut var).as_deref(),
+                )
+                .unwrap_or(if hybrid_uma { 256 } else { 512 })
+                .clamp(32, 1024),
             },
             dirty: DirtyConfig {
                 page_parts: on("VICTORY_PAGE_PARTS", &mut var),
@@ -548,6 +557,7 @@ mod tests {
         assert!(cfg.memory.port_constants);
         assert_eq!(cfg.memory.rebar_ring_mb, 128);
         assert_eq!(cfg.memory.dlss_reserve_mb, 768);
+        assert_eq!(cfg.memory.staging_pool_cap_mb, 256);
         assert_eq!(cfg.submit.upload_queue_min_bytes, Some(4 << 20));
         assert_eq!(cfg.texture.gpu_detile, DetileMode::On);
         assert_eq!(cfg.texture.gpu_detile_raw, "1");
@@ -559,12 +569,14 @@ mod tests {
             "VICTORY_REBAR_SCRATCH" => Some("0".to_owned()),
             "VICTORY_REBAR_RING_MB" => Some("9999".to_owned()),
             "VICTORY_DLSS_RESERVE_MB" => Some("1024".to_owned()),
+            "VICTORY_STAGING_POOL_MB" => Some("128".to_owned()),
             _ => None,
         });
         assert!(overridden.memory.hybrid_uma);
         assert!(!overridden.memory.rebar_scratch);
         assert_eq!(overridden.memory.rebar_ring_mb, 512);
         assert_eq!(overridden.memory.dlss_reserve_mb, 1024);
+        assert_eq!(overridden.memory.staging_pool_cap_mb, 128);
         assert_eq!(overridden.submit.upload_queue_min_bytes, None);
         assert_eq!(overridden.texture.gpu_detile, DetileMode::Off);
     }
