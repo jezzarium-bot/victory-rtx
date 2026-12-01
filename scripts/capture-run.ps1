@@ -9,6 +9,8 @@ param(
     [string]$OutRoot = "C:\victory-rtx-runs",
     [switch]$HybridUma,
     [switch]$Thin,
+    [switch]$AutoStory,
+    [string]$AutoInput = "",
     [int]$CaptureEvery = 15,
     [string]$BaselineDir = "",
     [string]$LogLevel = "info"
@@ -74,6 +76,13 @@ try {
     $env:VICTORY_CAPTURE_EVERY = "$CaptureEvery"
     if ($HybridUma) { $env:VICTORY_HYBRID_UMA = "1" } else { Remove-Item Env:VICTORY_HYBRID_UMA -ErrorAction SilentlyContinue }
     if ($Thin) { $env:VICTORY_THIN = "1" } else { Remove-Item Env:VICTORY_THIN -ErrorAction SilentlyContinue }
+    if ($AutoInput) {
+        $env:VICTORY_AUTO_INPUT = $AutoInput
+    } elseif ($AutoStory) {
+        $env:VICTORY_AUTO_INPUT = "10000:A:300,15000:A:300,20000:A:300,26000:A:300,32000:A:300,38000:A:300"
+    } else {
+        Remove-Item Env:VICTORY_AUTO_INPUT -ErrorAction SilentlyContinue
+    }
 
     $StdoutLog = Join-Path $RunDir "stdout.log"
     $StderrLog = Join-Path $RunDir "stderr.log"
@@ -109,5 +118,6 @@ finally {
     Remove-Item Env:VICTORY_CAPTURE -ErrorAction SilentlyContinue
     Remove-Item Env:VICTORY_CAPTURE_WORLD -ErrorAction SilentlyContinue
     Remove-Item Env:VICTORY_CAPTURE_EVERY -ErrorAction SilentlyContinue
+    Remove-Item Env:VICTORY_AUTO_INPUT -ErrorAction SilentlyContinue
     Pop-Location
 }

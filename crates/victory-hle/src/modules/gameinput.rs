@@ -339,6 +339,85 @@ fn merged(a: PadState, b: PadState) -> PadState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AutoPress {
+    start_ms: u64,
+    end_ms: u64,
+    button: u32,
+}
+
+fn parse_auto_button(name: &str) -> Option<u32> {
+    match name.trim().to_ascii_uppercase().as_str() {
+        "A" => Some(A),
+        "B" => Some(B),
+        "X" => Some(X),
+        "Y" => Some(Y),
+        "UP" => Some(UP),
+        "DOWN" => Some(DOWN),
+        "LEFT" => Some(LEFT),
+        "RIGHT" => Some(RIGHT),
+        "MENU" | "START" => Some(MENU),
+        "VIEW" | "BACK" => Some(VIEW),
+        "LB" => Some(LEFT_SHOULDER),
+        "RB" => Some(RIGHT_SHOULDER),
+        _ => None,
+    }
+}
+
+fn parse_auto_input(spec: &str) -> Vec<AutoPress> {
+    spec.split(',')
+        .filter_map(|entry| {
+            let trimmed = entry.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let mut parts = trimmed.split(':');
+            let start_ms = parts.next()?.trim().parse::<u64>().ok()?;
+            let button = parse_auto_button(parts.next()?)?;
+            let hold_ms = parts
+                .next()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(250)
+                .max(1);
+            Some(AutoPress {
+                start_ms,
+                end_ms: start_ms.saturating_add(hold_ms),
+                button,
+            })
+        })
+        .collect()
+}
+
+fn auto_pad_buttons(elapsed_ms: u64, schedule: &[AutoPress]) -> u32 {
+    schedule
+        .iter()
+        .filter(|p| p.start_ms <= elapsed_ms && elapsed_ms < p.end_ms)
+        .fold(0u32, |acc, p| acc | p.button)
+}
+
+fn auto_input_pad() -> PadState {
+    static AUTO: std::sync::OnceLock<Option<(Instant, Vec<AutoPress>)>> = std::sync::OnceLock::new();
+    let Some((started, schedule)) = AUTO
+        .get_or_init(|| {
+            let spec = std::env::var("VICTORY_AUTO_INPUT").ok()?;
+            let parsed = parse_auto_input(&spec);
+            if parsed.is_empty() {
+                return None;
+            }
+            tracing::info!(presses = parsed.len(), "scripted gamepad schedule active (VICTORY_AUTO_INPUT)");
+            Some((Instant::now(), parsed))
+        })
+        .as_ref()
+    else {
+        return PadState::default();
+    };
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    PadState {
+        buttons: auto_pad_buttons(elapsed_ms, schedule),
+        ..PadState::default()
+    }
+}
+
 /// Whether the title sees one pad that is always there, fed by the keyboard
 /// and by every host pad (on by default; `VICTORY_ONE_PAD=0` shows each host
 /// pad as a device of its own, and the stand-in only while there is none).
@@ -675,7 +754,8 @@ impl State {
         let now = now();
         let mut events = std::mem::take(&mut self.pending);
         if one_pad {
-            let pad = pads.into_iter().flatten().fold(fallback_with(&keys, mouse, c), merged);
+            let base = merged(fallback_with(&keys, mouse, c), auto_input_pad());
+            let pad = pads.into_iter().flatten().fold(base, merged);
             self.update(devices, FALLBACK, Some(Value::Pad(pad)), now, &mut events);
             self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
             return events;
@@ -684,7 +764,9 @@ impl State {
         for (slot, pad) in pads.into_iter().enumerate() {
             self.update(devices, slot, pad.map(Value::Pad), now, &mut events);
         }
-        let fallback = (!any_pad).then(|| Value::Pad(fallback_with(&keys, mouse, c)));
+        let auto = auto_input_pad();
+        let fallback = (!any_pad || auto.buttons != 0)
+            .then(|| Value::Pad(merged(fallback_with(&keys, mouse, c), auto)));
         self.update(devices, FALLBACK, fallback, now, &mut events);
         self.update(devices, KEYBOARD, Some(Value::Keys(keys)), now, &mut events);
         events
@@ -2098,5 +2180,17 @@ mod tests {
         rumble(&hub.devices[FALLBACK], &[1.0; 4]);
         rumble(device, std::ptr::null());
         assert_eq!(host.lock().unwrap().rumble, [(2, 32767, 65535), (2, 0, 0)]);
+    }
+
+    #[test]
+    fn auto_input_parses_schedule_and_activates_in_windows() {
+        let schedule = parse_auto_input("1000:A:300, 1500:down , 2000:start:100, bad_entry, ");
+        assert_eq!(schedule.len(), 3);
+        assert_eq!(auto_pad_buttons(999, &schedule), 0);
+        assert_eq!(auto_pad_buttons(1000, &schedule), A);
+        assert_eq!(auto_pad_buttons(1299, &schedule), A);
+        assert_eq!(auto_pad_buttons(1300, &schedule), 0);
+        assert_eq!(auto_pad_buttons(1600, &schedule), DOWN);
+        assert_eq!(auto_pad_buttons(2050, &schedule), MENU);
     }
 }
