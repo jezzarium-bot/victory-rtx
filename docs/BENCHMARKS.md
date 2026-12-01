@@ -65,3 +65,4 @@ All builds (`release` and `diag`) compiled cleanly. Test results:
 | Phase / Commit | Change | Metric | Before | After | Notes |
 |---|---|---|---|---|---|
 | Baseline (`7281175`) | Fork from `foxhound` | Workspace tests | — | 1,126 passed | 0 failed across 8 crates |
+| Phase 0 (`b017d5a`) | Cherry-picks (`xmem` page reuse, lockless epoch read, `gpudetile`, `upq`) | `victory-formats` + `victory-gpu` tests | 43 + 471 | 44 + 475 | `the_card_detiles_as_the_cpu_does` + `upq` gate tests pass; clippy clean |

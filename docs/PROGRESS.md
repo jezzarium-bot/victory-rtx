@@ -20,3 +20,10 @@ Chronological engineering log for `d:\victory-rtx`.
   - `RaytracingTier = 12` (DXR `RayQuery` supported), `MeshShaderTier = 10`, `EnhancedBarriers = true`, `GPUUploadHeap (ReBAR) = true` (`10.6 GB/s` CPU write, `0.01 GB/s` CPU read).
   - `OpenExistingHeapFromAddress1` and `OpenExistingHeapFromFileMapping(SEC_COMMIT)` both pass hardware GPU read/write verification (`29.4 GB/s` GPU pull from `SEC_COMMIT` mapping); `CrossAdapterRowMajorTextureSupported = false` (buffers only).
 - Next: cherry-pick the 4 proven `VIctory-NVIDIA` optimizations (`108a897`, `e179a70`, `e1dc770`, `6da6be5`+`ef87380`+`cf9a417`).
+
+## 2026-11-30 — Phase 0 Complete: VIctory-NVIDIA Cherry-Picks Integrated
+- Cherry-picked `108a897` (`47abf16` — XMem physical page-ID recycling before 21-bit overflow): `victory-hle` 179 lib + 1 integration passed.
+- Cherry-picked `e179a70` (`31fda73` — `VICTORY_REFRESH_LOCKLESS` epoch-validated texture reads): `victory-gpu` 471 passed.
+- Cherry-picked `e1dc770` (`ba639b4` — `gpudetile.rs` + `victory-formats` detile tables): resolved minor `lib.rs` conflict; `victory-formats` 44 passed (`detile_params_address_every_element_as_offset_does`), `victory-gpu` 472 passed (`the_card_detiles_as_the_cpu_does`), `clippy -D warnings` clean.
+- Cherry-picked `6da6be5`, `ef87380`, `cf9a417` (`be727b0`, `c3ee622`, `b017d5a` — `host/upq.rs` size-gated fenced `COPY` queue uploads): adapted cleanly to `foxhound`'s `card_take` / `card_record` split and `send.rs` GPU VA handling; `victory-gpu` 475 passed, `clippy -D warnings` clean.
+- Phase 0 complete! Moving to Phase 1 (Architectural Cleanup & Modular Decomposition).

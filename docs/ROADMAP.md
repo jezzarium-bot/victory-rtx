@@ -12,10 +12,10 @@ Target hardware baseline: Intel Core i5-12600KF (6c/12t), ~27 GB RAM + 4 GB page
 - [x] Initialize `docs/ROADMAP.md`, `docs/PROGRESS.md`, `docs/ARCHITECTURE-RTX.md`, `docs/BENCHMARKS.md`
 - [x] Verify baseline release & `diag` builds and full test suites (`victory-*`)
 - [x] Run RTX 5070 Ti D3D12, `inplace`, ReBAR (`GPU_UPLOAD`), DXR Tier 1.1, and Streamline probes
-- [ ] Cherry-pick `108a897` (XMem physical page-ID recycling)
-- [ ] Cherry-pick `e179a70` (Epoch-validated texture reads)
-- [ ] Cherry-pick `e1dc770` (GPU compute texture detiling, `VICTORY_GPU_DETILE`)
-- [ ] Cherry-pick `6da6be5` + `ef87380` + `cf9a417` (Size-gated fenced `COPY` queue buffer uploads, `VICTORY_UPLOAD_QUEUE`)
+- [x] Cherry-pick `108a897` (XMem physical page-ID recycling)
+- [x] Cherry-pick `e179a70` (Epoch-validated texture reads)
+- [x] Cherry-pick `e1dc770` (GPU compute texture detiling, `VICTORY_GPU_DETILE`)
+- [x] Cherry-pick `6da6be5` + `ef87380` + `cf9a417` (Size-gated fenced `COPY` queue buffer uploads, `VICTORY_UPLOAD_QUEUE`)
 
 ## Phase 1 — Architectural Cleanup & De-Monolithing `victory-gpu`
 - [ ] Centralize `VICTORY_*` runtime switches into typed `crates/victory-gpu/src/config.rs` (`GpuConfig`) and prune dead legacy branches
