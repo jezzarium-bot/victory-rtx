@@ -36,9 +36,9 @@ At fork point (`7281175`), four monolith files held ~33,370 lines and scattered 
   - `aliasing.rs` (684): Multi-view physical-page alias coherency (`cover`, `protect_alias`), DirectStorage `title_memory_written`, mapping-change coordination, lazy/soft views.
   - `tests.rs` (2,164): Unit and concurrency test suites cleanly isolated behind `#[cfg(test)]`.
 - **`crates/victory-gpu/src/shadow/`** (root `shadow.rs`: 398 lines):
-  - `policy.rs` (143): Phase 2 `PlacementTier::{DirectL0, RebarRing, VramShadow}`, `AccessStats`, `PlacementTier::select()` pure classifier + unit tests.
-  - `rebar.rs` (204): Phase 2 `RebarConfig`, `RebarSlice`, `RebarRing` fence-retired ring allocator bookkeeping + unit tests.
-  - `vram.rs` (2,248): Card/window VRAM allocation caps, card-side buffer creation, buffer registry (`BUFFERS`), window grid (`LOOSE`), `EXACT` recycled buffer pool.
+  - `policy.rs`: Phase 2 `PlacementTier::{DirectL0, RebarRing, VramShadow}`, `AccessTracker`, `PlacementTier::select()` & hysteresis `recommend_migration()`, and `TierMetrics`.
+  - `rebar.rs`: Phase 2 `RebarRing` fence-retired ring allocator + live `DeviceRebarRing` (`D3D12_HEAP_TYPE_GPU_UPLOAD`) wired to `host/retire.rs::bury()`.
+  - `vram.rs`: Card/window VRAM allocation caps, card-side buffer creation, buffer registry (`BUFFERS`), window grid (`LOOSE`), `EXACT` recycled buffer pool, and `PlacementTier`-routed `allocate_shadow_buffer()` under `VICTORY_HYBRID_UMA=1`.
   - `refresh.rs` (1,366): Snapshot pool, diff scanners, parallel `Workers` (`wide*`), partial-page updates, idle window reclamation.
   - `readback.rs` (1,741): GPU→CPU copy-back, relay `Flights`/`merge_piece`, write-combined tracking & bypass (`WC_BAR`/`WC_NO_BACK`).
   - `tests.rs` (1,533): Buffer, window, relay, and exact-pool unit tests.

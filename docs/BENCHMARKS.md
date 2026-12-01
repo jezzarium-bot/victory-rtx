@@ -66,3 +66,18 @@ All builds (`release` and `diag`) compiled cleanly. Test results:
 |---|---|---|---|---|---|
 | Baseline (`7281175`) | Fork from `foxhound` | Workspace tests | — | 1,126 passed | 0 failed across 8 crates |
 | Phase 0 (`b017d5a`) | Cherry-picks (`xmem` page reuse, lockless epoch read, `gpudetile`, `upq`) | `victory-formats` + `victory-gpu` tests | 43 + 471 | 44 + 475 | `the_card_detiles_as_the_cpu_does` + `upq` gate tests pass; clippy clean |
+| Phase 1 (`fad3fb0`) | Decompose monoliths (`config`, `dirty/`, `shadow/`, `host/`, `draw/`) | `victory-gpu` tests / lint | 475 | 487 passed | 487 passed, 0 failed; workspace `clippy -D warnings` & `diag` clean |
+| Phase 2 (`230e27a`) | 3-Tier Hybrid UMA (`DeviceRebarRing`, `SEC_COMMIT`, `PlacementTier`) | `victory-hle` + `victory-gpu` | 180 + 487 | 185 + 491 passed | Live RTX 5070 Ti `DeviceRebarRing` wrap+readback & 4 `xmem` commit policy tests pass |
+
+---
+
+## Phase 2 — 3-Tier Hybrid Windows UMA Benchmark (`uma_bench`, RTX 5070 Ti)
+Command: `cargo run --release -p victory-gpu --example uma_bench` (`GPUUploadHeapSupported (ReBAR): true`):
+
+| Tier | Workload | Metric | Measured Result | Verification |
+|---|---|---|---:|---|
+| **Tier 1 (`DirectL0`)** | 64 MiB `SEC_COMMIT` section + `OpenExistingHeapFromFileMapping` | Heap open / GPU pull | `8.66 ms` / `4.66 ms` (**`14.41 GB/s`**) | Bit-exact (`OK`) |
+| **Tier 2 (`RebarRing`)** | 16 MiB `GPU_UPLOAD` zero-staging write → direct GPU readback | CPU write / GPU read | `1.58 ms` (**`10.65 GB/s`**) / `0.70 ms` (**`24.03 GB/s`**) | Bit-exact (`OK`) |
+| **Tier 2 (`RebarRing`)** | 64 MiB `GPU_UPLOAD` zero-staging write → direct GPU readback | CPU write / GPU read | `6.39 ms` (**`10.50 GB/s`**) / `2.90 ms` (**`23.16 GB/s`**) | Bit-exact (`OK`) |
+| **Tier 3 (`VramShadow`)** | 16 MiB `UPLOAD` → `DEFAULT` VRAM (`DIRECT` / async `COPY` + fence) | CPU / `DIRECT` / `COPY`+fence+RB | `1.31 ms` / `0.89 ms` / `1.15 ms` | Bit-exact (`OK`) |
+| **Tier 3 (`VramShadow`)** | 64 MiB `UPLOAD` → `DEFAULT` VRAM (`DIRECT` / async `COPY` + fence) | CPU / `DIRECT` / `COPY`+fence+RB | `4.81 ms` / `2.60 ms` / `4.36 ms` | Bit-exact (`OK`) |

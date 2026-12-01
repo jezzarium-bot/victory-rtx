@@ -26,11 +26,11 @@ Target hardware baseline: Intel Core i5-12600KF (6c/12t), ~27 GB RAM + 4 GB page
 - [x] Run workspace `clippy --workspace --all-targets -- -D warnings`, full `victory-gpu` tests (`487 passed; 0 failed`), `diag` check, `xtask policy`, update docs, and complete Phase 1 checkpoint review
 
 ## Phase 2 — 3-Tier Hybrid Windows UMA Architecture
-- [ ] Implement access-pattern profiler & placement policy (`shadow/policy.rs`)
-- [ ] Implement Tier 1: Direct zero-copy L0 (`OpenExistingHeapFromFileMapping` / `OpenExistingHeapFromAddress1` + `SEC_COMMIT` opt-in in `xmem.rs`) for CPU-heavy / readback-heavy / small control buffers
-- [ ] Implement Tier 2: Fenced multi-frame ring-buffered ReBAR (`D3D12_HEAP_TYPE_GPU_UPLOAD`, `shadow/rebar.rs`) for `PAGE_WRITECOMBINE` and per-frame dynamic streams
-- [ ] Tune Tier 3: Dedicated VRAM (`DEFAULT` heap) + GPU compute detiling + size-gated `COPY` queue (`host/upq.rs`)
-- [ ] Validate correctness (`VICTORY_REFRESH_CHECK` / GPU tests) and PCIe impact
+- [x] Implement access-pattern profiler & placement policy (`shadow/policy.rs`: `AccessTracker`, `PlacementTier::{select, recommend_migration}`, `TierMetrics`) (`6941404`)
+- [x] Implement Tier 1: Direct zero-copy L0 (`xmem.rs` safe `SEC_COMMIT` <= 256 MiB under `VICTORY_HYBRID_UMA=1` + `port_constants` enabled) (`230e27a`)
+- [x] Implement Tier 2: Fenced multi-frame ring-buffered ReBAR (`shadow/rebar.rs` `DeviceRebarRing` + `host/budget.rs` ReBAR `Scratch` chunks + `host/retire.rs` fence retirement) (`e9fd75b`)
+- [x] Tune Tier 3: Dedicated VRAM (`DEFAULT` heap) + GPU compute detiling + size-gated `COPY` queue (`host/upq.rs` 4 MiB default under `VICTORY_HYBRID_UMA=1`) (`6941404`, `230e27a`)
+- [x] Validate correctness (`device_rebar_ring_uploads_wraps_and_reads_back_bit_exact`, `uma_bench` RTX 5070 Ti measurements, full test suites)
 
 ## Phase 3 — Breaking the Single-Threaded CPU Submission Bottleneck
 - [ ] Shard dirty-page & guard-page locking (`dirty/`) by address bucket + lock-free clean-range epoch fast path
