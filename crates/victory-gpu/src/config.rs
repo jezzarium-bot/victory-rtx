@@ -93,6 +93,11 @@ pub(crate) struct MemoryConfig {
     pub(crate) exact_pool_mb: Option<u64>,
     #[cfg_attr(not(windows), allow(dead_code))]
     pub(crate) spans_quick: bool,
+    /// Dedicated VRAM reserved for NVIDIA Streamline/DLSS/FG optical-flow &
+    /// history surfaces (`VICTORY_DLSS_RESERVE_MB`, default `768` under
+    /// `VICTORY_HYBRID_UMA=1` or active Streamline, else `0`).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) dlss_reserve_mb: u64,
 }
 
 /// CPU dirty-page tracking (`MEM_WRITE_WATCH` + `PAGE_READONLY` guards).
@@ -390,6 +395,18 @@ impl GpuConfig {
                     Some("0") => false,
                     _ => hybrid_uma,
                 },
+                dlss_reserve_mb: parse_num::<u64>(
+                    s("VICTORY_DLSS_RESERVE_MB", &mut var).as_deref(),
+                )
+                .unwrap_or_else(|| {
+                    if hybrid_uma || on("VICTORY_DLSS", &mut var) || on("VICTORY_FRAMEGEN", &mut var)
+                    {
+                        768
+                    } else {
+                        0
+                    }
+                })
+                .min(4096),
             },
             dirty: DirtyConfig {
                 page_parts: on("VICTORY_PAGE_PARTS", &mut var),
@@ -530,6 +547,7 @@ mod tests {
         assert!(cfg.memory.rebar_scratch);
         assert!(cfg.memory.port_constants);
         assert_eq!(cfg.memory.rebar_ring_mb, 128);
+        assert_eq!(cfg.memory.dlss_reserve_mb, 768);
         assert_eq!(cfg.submit.upload_queue_min_bytes, Some(4 << 20));
         assert_eq!(cfg.texture.gpu_detile, DetileMode::On);
         assert_eq!(cfg.texture.gpu_detile_raw, "1");
@@ -540,11 +558,13 @@ mod tests {
             "VICTORY_GPU_DETILE" => Some("0".to_owned()),
             "VICTORY_REBAR_SCRATCH" => Some("0".to_owned()),
             "VICTORY_REBAR_RING_MB" => Some("9999".to_owned()),
+            "VICTORY_DLSS_RESERVE_MB" => Some("1024".to_owned()),
             _ => None,
         });
         assert!(overridden.memory.hybrid_uma);
         assert!(!overridden.memory.rebar_scratch);
         assert_eq!(overridden.memory.rebar_ring_mb, 512);
+        assert_eq!(overridden.memory.dlss_reserve_mb, 1024);
         assert_eq!(overridden.submit.upload_queue_min_bytes, None);
         assert_eq!(overridden.texture.gpu_detile, DetileMode::Off);
     }

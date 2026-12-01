@@ -110,6 +110,8 @@ pub mod titlewrite;
 #[cfg(windows)]
 mod upload;
 #[cfg(windows)]
+pub(crate) mod vram_budget;
+#[cfg(windows)]
 mod watch;
 #[cfg(windows)]
 mod texback;

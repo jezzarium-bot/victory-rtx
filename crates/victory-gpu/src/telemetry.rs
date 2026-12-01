@@ -189,11 +189,15 @@ pub(crate) fn record_frame(frame: u64) {
     };
     let sample_mem = frame == 1 || frame.is_multiple_of(16);
     let (vram_used_mb, vram_budget_mb, ram_avail_mb) = if sample_mem {
-        let vram = crate::host::host()
-            .and_then(|h| h.video_memory())
-            .map_or((0, 0), |m| (m[1] >> 20, m[0] >> 20));
-        let ram = crate::host::available_physical_ram().map_or(0, |b| b >> 20);
-        (vram.0, vram.1, ram)
+        let vb = crate::vram_budget::snapshot();
+        if vb.pressure >= crate::vram_budget::MemoryPressure::High {
+            tracing::debug!(summary = %crate::vram_budget::format_summary(), "memory pressure high");
+        }
+        (
+            vb.vram_used >> 20,
+            vb.vram_budget >> 20,
+            vb.avail_phys_ram.map_or(0, |b| b >> 20),
+        )
     } else {
         (0, 0, 0)
     };
