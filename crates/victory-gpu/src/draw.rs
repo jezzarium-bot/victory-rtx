@@ -866,9 +866,6 @@ impl State {
         self.bind_cache[0].invalidate();
         self.bind_cache[1].invalidate();
         self.ia_cache.invalidate();
-        self.bind_cache[0].invalidate();
-        self.bind_cache[1].invalidate();
-        self.ia_cache.invalidate();
         if self.topology_set {
             self.set_topology(list, self.topology);
         }

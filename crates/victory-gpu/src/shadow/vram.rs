@@ -1347,8 +1347,12 @@ fn allocate_shadow_buffer(start: u64, len: u64) -> Option<Arc<Shadow>> {
                 }
             }
             super::policy::PlacementTier::RebarRing => {
-                let allow_rebar = (wc_bar() && len >= wc_bar_min() && is_wc)
-                    || (is_wc && len <= super::policy::REBAR_MAX_SLICE_BYTES);
+                // Only place >= 1 MiB explicit WC_BAR buffers into ReBAR WC mapping;
+                // smaller WC buffers carry GPU-written results (exposure, lighting,
+                // skinning) whose readbacks break when mapped write-combined without
+                // write-back (`shadow/readback.rs:430-438`).
+                let min_bytes = wc_bar_min().max(1 << 20);
+                let allow_rebar = wc_bar() && is_wc && len >= min_bytes;
                 if allow_rebar && let Some(shadow) = try_wc_mapped_shadow(start, len, size) {
                     super::policy::note_placement(super::policy::PlacementTier::RebarRing, size);
                     return Some(shadow);

@@ -74,6 +74,7 @@ impl VramBudgetSnapshot {
     }
 
     /// True when spare host upload/command/staging pools should be trimmed.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const fn should_trim_pools(&self) -> bool {
         matches!(
             self.pressure,

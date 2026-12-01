@@ -4,6 +4,8 @@ param(
     [string]$Profile = "diag",
     [ValidateSet("series-s", "series-x")]
     [string]$Console = "series-s",
+    [ValidateSet("off", "dlaa", "quality", "balanced", "performance")]
+    [string]$Dlss = "off",
     [int]$DurationSec = 45,
     [string]$GameDir = "d:\GTA.6.Recomp-InsaneRamZes\Game",
     [string]$OutRoot = "C:\victory-rtx-runs",
@@ -50,25 +52,68 @@ try {
     }
     $env:VICTORY_LOG = $LogLevel
 
-    # Standard runtime tuning from Play-VIctory.cmd
-    $env:VICTORY_AMBIENT_AIR = "1.5"
-    $env:VICTORY_TEXTURE_NO_WAIT = "1"
+    # Standard runtime tuning from scripts/play-foxhound.ps1 (safe fast path)
+    $env:VICTORY_JOIN_PARTS = "8"
     $env:VICTORY_RELAY = "2"
+    $env:VICTORY_RELAY_COPY = "1"
     $env:VICTORY_WIDE_BACK = "1"
     $env:VICTORY_CARD_REHASH_RUNS = "1"
     $env:VICTORY_JOIN_COPIES = "1"
-    $env:VICTORY_INDIRECT_WINDOW = "1"
-    $env:VICTORY_RELAY_COPY = "1"
     $env:VICTORY_CARD_STEPS = "2"
-    $env:VICTORY_INDIRECT_BATCH = "2"
-    $env:VICTORY_MAP_THREADS = "1"
     $env:VICTORY_CARD_AWAKE = "1"
-    $env:VICTORY_SHOW_AFTER = "1"
-    $env:VICTORY_AMBIENT = "0.8"
-    $env:VICTORY_JOIN_PARTS = "8"
-    $env:VICTORY_UPLOAD_AHEAD = "1"
-    $env:VICTORY_LEVELS_ON_DEMAND = "1"
     $env:VICTORY_CARD_BUFFERS_MIN_KB = "64"
+    $env:VICTORY_INDIRECT_WINDOW = "1"
+    $env:VICTORY_INDIRECT_BATCH = "2"
+    $env:VICTORY_UPLOAD_AHEAD = "1"
+    $env:VICTORY_SHOW_AFTER = "1"
+    $env:VICTORY_MAP_THREADS = "1"
+    $env:VICTORY_WC_NO_BACK = "1"
+    $env:VICTORY_WC_NO_BACK_MIN_KB = "1024"
+    $env:VICTORY_SOFT_VIEWS = "copies"
+    $env:VICTORY_TEXTURE_POOL = "1"
+    $env:VICTORY_RIPE_BLOCKS = "0"
+    $env:VICTORY_TEXTURE_NO_WAIT = "1"
+    $env:VICTORY_TEXTURE_CATCHUP = "0"
+    $env:VICTORY_TEXTURE_STAGE_MS = "16"
+    $env:VICTORY_LEVELS_ON_DEMAND = "0"
+    $env:VICTORY_PRELUDE_UPLOADS = "1"
+    $env:VICTORY_SHOW_NEW_LATER = "1"
+    $env:VICTORY_POOL_SMALL = "0"
+    $env:VICTORY_TABLED_REREAD = "1"
+    $env:VICTORY_QUEUE_HOST_TEXTURES = "0"
+    $env:VICTORY_TEXSPK_PASS_MS = "8"
+    $env:VICTORY_PASSES_HOT = "1"
+    $env:VICTORY_SUBMIT_SPLIT = "1"
+    $env:VICTORY_ASK_FIRST = "1"
+    $env:VICTORY_OFF_LINE = "1"
+    $env:VICTORY_FAULT_UNLOCKED = "1"
+    $env:VICTORY_STORE_BESIDE = "1"
+    $env:VICTORY_GUARD_HOT = "50"
+    $env:VICTORY_HEAP_SYNC_FIRST = "1"
+    $env:VICTORY_SYNC_IN_PLACE = "1"
+    $env:VICTORY_SPANS_QUICK = "1"
+    $env:VICTORY_SYNC_FINE = "1"
+    $env:VICTORY_HEAP_SYNC_AT_SUBMIT = "1"
+    $env:VICTORY_HELPER_PRIORITY = "1"
+    $env:VICTORY_AMBIENT = "0.8"
+    $env:VICTORY_AMBIENT_AIR = "1.5"
+    $env:VICTORY_AMBIENT_SPECULAR = "1"
+    $env:VICTORY_EARLY_DEPTH = "1"
+    $env:VICTORY_LEAVE_OUT = "02384a60fda6f2d0,731a39171b568298"
+    $env:VICTORY_PIPELINE_BOOK = "1"
+
+    if ($Console -eq "series-x") {
+        $env:VICTORY_NATIVE_1440P = "1"
+    } else {
+        Remove-Item Env:VICTORY_NATIVE_1440P -ErrorAction SilentlyContinue
+    }
+    if ($Dlss -ne "off" -and (Test-Path (Join-Path $StreamlineDir "sl.interposer.dll"))) {
+        $env:VICTORY_DLSS = "1"
+        $env:VICTORY_DLSS_MODE = $Dlss
+    } else {
+        Remove-Item Env:VICTORY_DLSS -ErrorAction SilentlyContinue
+        Remove-Item Env:VICTORY_DLSS_MODE -ErrorAction SilentlyContinue
+    }
 
     $env:VICTORY_TELEMETRY = Join-Path $RunDir "telemetry.jsonl"
     $env:VICTORY_CAPTURE = $RunDir
@@ -119,5 +164,8 @@ finally {
     Remove-Item Env:VICTORY_CAPTURE_WORLD -ErrorAction SilentlyContinue
     Remove-Item Env:VICTORY_CAPTURE_EVERY -ErrorAction SilentlyContinue
     Remove-Item Env:VICTORY_AUTO_INPUT -ErrorAction SilentlyContinue
+    Remove-Item Env:VICTORY_NATIVE_1440P -ErrorAction SilentlyContinue
+    Remove-Item Env:VICTORY_DLSS -ErrorAction SilentlyContinue
+    Remove-Item Env:VICTORY_DLSS_MODE -ErrorAction SilentlyContinue
     Pop-Location
 }

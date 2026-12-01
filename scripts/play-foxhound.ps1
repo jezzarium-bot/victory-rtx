@@ -72,13 +72,22 @@ $settings = @{
     VICTORY_LEAVE_OUT = '02384a60fda6f2d0,731a39171b568298'
     # Pipelines the title makes are written down, so `victory warm` can make them ahead
     VICTORY_PIPELINE_BOOK = '1'
+    # Safe 3-tier Hybrid Windows UMA wins (async COPY queue, SEC_COMMIT cap, DLSS headroom)
+    VICTORY_HYBRID_UMA = '1'
 }
 if (-not $SeriesS) {
     if ($Res -eq '1440') { $settings.VICTORY_NATIVE_1440P = '1' }
     elseif ($Res -eq '1080to1440') { $settings.VICTORY_RENDER_1080P = '1' }
 }
 if ($Dlss -ne 'off') {
-    $sl = if ($env:VICTORY_STREAMLINE_DIR) { $env:VICTORY_STREAMLINE_DIR } else { 'C:\dev\sdk\streamline-sdk-v2.14.16\bin\x64' }
+    $localSl = Join-Path $env:LOCALAPPDATA 'VIctory\nvidia-sdk\Streamline\bin\x64'
+    $sl = if ($env:VICTORY_STREAMLINE_DIR) {
+        $env:VICTORY_STREAMLINE_DIR
+    } elseif (Test-Path (Join-Path $localSl 'sl.interposer.dll')) {
+        $localSl
+    } else {
+        'C:\dev\sdk\streamline-sdk-v2.14.16\bin\x64'
+    }
     if (Test-Path (Join-Path $sl 'sl.interposer.dll')) {
         $settings.VICTORY_DLSS = '1'; $settings.VICTORY_DLSS_MODE = $Dlss; $settings.VICTORY_STREAMLINE_DIR = $sl
         if ($FrameGen) { $settings.VICTORY_FRAMEGEN = '1' }
@@ -90,8 +99,16 @@ if ($Fps -gt 0) { $settings.VICTORY_FRAME_INTERVAL_US = [string][int][math]::Rou
 foreach ($k in $More.Keys) { $settings[$k] = $More[$k] }
 $console = if ($SeriesS) { 'series-s' } else { 'series-x' }
 
-$victory = Join-Path $repo "target\$Build\victory.exe"
-if (-not (Test-Path $victory)) { Write-Host "No $victory. Build it first (README)."; return }
+$targetRoot = if ($env:CARGO_TARGET_DIR) {
+    $env:CARGO_TARGET_DIR
+} elseif (Test-Path 'C:\victory-rtx-target') {
+    'C:\victory-rtx-target'
+} else {
+    Join-Path $repo 'target'
+}
+$victory = Join-Path $targetRoot "$Build\victory.exe"
+if (-not (Test-Path $victory)) { Write-Host "No $victory. Build it first (cargo build --$Build -p victory)."; return }
+if (-not $env:VICTORY_CACHE_DIR) { $env:VICTORY_CACHE_DIR = Join-Path $env:LOCALAPPDATA 'VIctory\cache' }
 if (-not (Test-Path -LiteralPath $Exe)) { Write-Host "No $Exe."; return }
 # A folder in place of the executable: the one .exe in it (of several, the one whose name begins with 'game').
 if (Test-Path -LiteralPath $Exe -PathType Container) {

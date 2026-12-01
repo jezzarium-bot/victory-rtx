@@ -261,19 +261,14 @@ impl GpuConfig {
         let rebar_ring_mb = parse_num::<u64>(s("VICTORY_REBAR_RING_MB", &mut var).as_deref())
             .unwrap_or(128)
             .clamp(16, 512);
-        let rebar_scratch = match s("VICTORY_REBAR_SCRATCH", &mut var).as_deref() {
-            Some("1") => true,
-            Some("0") => false,
-            _ => hybrid_uma,
-        };
+        let rebar_scratch = asked("VICTORY_REBAR_SCRATCH", &mut var);
         let upload_queue_min_bytes = match s("VICTORY_UPLOAD_QUEUE", &mut var) {
             Some(v) => parse_upload_queue_bytes(Some(v.as_str())),
             None if hybrid_uma => Some(4 << 20),
             None => None,
         };
 
-        let gpu_detile_raw = s("VICTORY_GPU_DETILE", &mut var)
-            .unwrap_or_else(|| if hybrid_uma { "1" } else { "0" }.to_owned());
+        let gpu_detile_raw = s("VICTORY_GPU_DETILE", &mut var).unwrap_or_else(|| "0".to_owned());
         let gpu_detile = match gpu_detile_raw.as_str() {
             "1" => DetileMode::On,
             "alt" => DetileMode::Alternate,
@@ -346,11 +341,7 @@ impl GpuConfig {
                 inplace_probe: parse_num::<u8>(s("VICTORY_INPLACE_PROBE", &mut var).as_deref())
                     .unwrap_or(0),
                 inplace_mb: parse_num::<u64>(s("VICTORY_INPLACE_MB", &mut var).as_deref()),
-                port_constants: match s("VICTORY_PORT_CONSTANTS", &mut var).as_deref().map(str::trim) {
-                    Some("1") => true,
-                    Some("0") => false,
-                    _ => hybrid_uma,
-                },
+                port_constants: asked("VICTORY_PORT_CONSTANTS", &mut var),
                 wc_bar: asked("VICTORY_WC_BAR", &mut var),
                 wc_bar_min_bytes: parse_num::<u64>(
                     s("VICTORY_WC_BAR_MIN_KB", &mut var).as_deref(),
@@ -553,31 +544,34 @@ mod tests {
             _ => None,
         });
         assert!(cfg.memory.hybrid_uma);
-        assert!(cfg.memory.rebar_scratch);
-        assert!(cfg.memory.port_constants);
+        // Safe defaults avoid PCIe/WC regressions on discrete RTX GPUs unless opted in:
+        assert!(!cfg.memory.rebar_scratch);
+        assert!(!cfg.memory.port_constants);
         assert_eq!(cfg.memory.rebar_ring_mb, 128);
         assert_eq!(cfg.memory.dlss_reserve_mb, 768);
         assert_eq!(cfg.memory.staging_pool_cap_mb, 256);
         assert_eq!(cfg.submit.upload_queue_min_bytes, Some(4 << 20));
-        assert_eq!(cfg.texture.gpu_detile, DetileMode::On);
-        assert_eq!(cfg.texture.gpu_detile_raw, "1");
+        assert_eq!(cfg.texture.gpu_detile, DetileMode::Off);
+        assert_eq!(cfg.texture.gpu_detile_raw, "0");
 
         let overridden = GpuConfig::from_lookup(|k| match k {
             "VICTORY_HYBRID_UMA" => Some("1".to_owned()),
             "VICTORY_UPLOAD_QUEUE" => Some("0".to_owned()),
-            "VICTORY_GPU_DETILE" => Some("0".to_owned()),
-            "VICTORY_REBAR_SCRATCH" => Some("0".to_owned()),
+            "VICTORY_GPU_DETILE" => Some("1".to_owned()),
+            "VICTORY_REBAR_SCRATCH" => Some("1".to_owned()),
+            "VICTORY_PORT_CONSTANTS" => Some("1".to_owned()),
             "VICTORY_REBAR_RING_MB" => Some("9999".to_owned()),
             "VICTORY_DLSS_RESERVE_MB" => Some("1024".to_owned()),
             "VICTORY_STAGING_POOL_MB" => Some("128".to_owned()),
             _ => None,
         });
         assert!(overridden.memory.hybrid_uma);
-        assert!(!overridden.memory.rebar_scratch);
+        assert!(overridden.memory.rebar_scratch);
+        assert!(overridden.memory.port_constants);
         assert_eq!(overridden.memory.rebar_ring_mb, 512);
         assert_eq!(overridden.memory.dlss_reserve_mb, 1024);
         assert_eq!(overridden.memory.staging_pool_cap_mb, 128);
         assert_eq!(overridden.submit.upload_queue_min_bytes, None);
-        assert_eq!(overridden.texture.gpu_detile, DetileMode::Off);
+        assert_eq!(overridden.texture.gpu_detile, DetileMode::On);
     }
 }

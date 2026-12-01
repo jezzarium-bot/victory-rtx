@@ -25,8 +25,9 @@ Every captured PNG (`frame-*.png`) is automatically decoded and checked for:
 | 2026-11-30 | `phase3-hybrid-thin` | `1e6e579` + Phase 3.4 | `--profile diag`, `VICTORY_HYBRID_UMA=1`, `VICTORY_THIN=1` | 690 frames (`960x540` PNGs) | **OK** (`MAE=0.00`, `PSNR=99.00 dB` steady state) | Reached Account Picker UI ~48 frames earlier (`frame-176`); pixel-identical output (`frames 240..688`), 1%-low FPS improved `+4.2%`. |
 | 2026-11-30 | `phase3-3d-story` | `32f5ddb` | `--profile diag`, `HYBRID_UMA=1`, `THIN=1`, `-AutoStory` | 1,440 frames (`960x540` PNGs, 90 s) | **OK** (entered 3D cutscene at frame ~1427) | `VICTORY_AUTO_INPUT` cleanly navigated Account Picker → Leonida splash (`frame-480`) → `R*` splash (`frame-630`) → Lucia loading art (`frame-1080`) → 3D car interior cutscene (`frame-1431`, sunset light + depth bokeh). |
 | 2026-12-01 | `phase4-3d-story` | `c10d12d` | `--profile diag`, `HYBRID_UMA=1`, `THIN=1`, `-AutoStory` | 1,500 frames (`960x540` PNGs, 120 s) | **OK** (deep 3D prison-office character scene) | Reached Lucia 3D character interior cutscene (`frame-1470`..`frame-1503`, `0.00%` magenta); exposed blocky surface patches & facial vertex/shader artifacts for follow-up triage. |
+| 2026-12-01 | `fix-3d-5min` | `fix-patch` | `--profile diag`, `series-x` (`1440p`), `DLSS=quality`, `HYBRID_UMA=1`, `THIN=1`, `-AutoStory` | 5,370 frames (`1280x720` PNGs, 300 s) | **CLEAN** (`0.00%` magenta; artifacts resolved) | Fixed `<1 MiB` `WC_BAR` write-back bypass + `port_constants` PCIe/skinning race + `bury()` pool thrash; Lucia's face (`frame-2400`), officers (`frame-1504`), coastal truck (`frame-3600`), and boat (`frame-5320`) all render cleanly with `18.50` mean / `6.12` 1%-low FPS even in `diag`. |
 
-### Live Visual Inspection Notes (`phase3-hybrid`, `phase3-3d-story`, & `phase4-3d-story`)
+### Live Visual Inspection Notes (`phase3-hybrid`, `phase3-3d-story`, `phase4-3d-story`, & `fix-3d-5min`)
 
 - **`frame-1.png` – `frame-160.png`**: Expected initial splash/pre-swapchain black frames (`BLACK_FRAME`, 0 dropped draws).
 - **`frame-240.png` – `frame-1380.png` (`phase3-hybrid`) & `frame-176.png` – `frame-688.png` (`phase3-hybrid-thin`)**: Direct inspection of PNG captures confirmed clean dark slate UI backdrop with sharp white `ACCOUNT PICKER (Y) PLAYER (A)` button prompt at bottom-right (`0.1%` black, `0.1%` bright text highlights, `0.00%` magenta/NaN artifacts).
@@ -43,6 +44,6 @@ Every captured PNG (`frame-*.png`) is automatically decoded and checked for:
 
 1. **Dynamic BVH Compacted-Size Readback Overlap** *(Targeted in Phase 5)*:
    Emulated compute BVH builds currently overlap dynamic scratch/compacted-size buffers on discrete VRAM shadows. Phase 5 routes compacted-size readbacks through Tier 1 (`DirectL0`) and lifts RT queries to DXR `RayQuery`.
-2. **Deep 3D Character & Surface Artifacts (`phase4-3d-story`)**:
-   - Observed blocky surface texture tiles on interior walls/glass (`frame-1470.png`) and radiating vertex-fan streaks + multi-colored facet patches on Lucia's face (`frame-1500.png`, `frame-1503.png`).
-   - Likely contributors: skipped `CS_RaytracingResolve` / incomplete first-entry PSOs (`44,697` warmup drops) and half-translated skinning/detile descriptor states on cold textures. Keep `-Warmup` (`prewarm`) shaders enabled on steady-state captures.
+2. **Deep 3D Character & Surface Artifacts (`phase4-3d-story` → FIXED in `fix-3d-5min`)**:
+   - **Root causes fixed**: (1) `PlacementTier::RebarRing` in `shadow/vram.rs` bypassed `VICTORY_WC_BAR_MIN_KB` and placed `< 1 MiB` write-combined buffers (exposure/lighting/skinning) into `GPU_UPLOAD` without GPU→CPU write-back; (2) `VICTORY_PORT_CONSTANTS=1` defaulted on under `VICTORY_HYBRID_UMA=1`, exposing the 174 MiB graphics heap to un-synchronized CPU reads racing with GPU skinning writes.
+   - **Verified fixed (`fix-3d-5min`, 5 minutes Series X 1440p + DLSS Quality)**: Inspected `frame-1504.png` (police car & officers), `frame-2400.png` (Lucia close-up), `frame-3600.png` (coastal truck), and `frame-5320.png` (boat scene) — blocky wall tiles, colored patches, and radiating facial streaks are completely eliminated.
