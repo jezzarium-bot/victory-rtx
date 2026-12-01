@@ -1013,6 +1013,23 @@ pub(crate) fn release_dynamic_batch(items: impl IntoIterator<Item = (usize, u64,
     flush(&current, &mut batch);
 }
 
+#[cfg(windows)]
+pub(crate) fn bench_dynamic_slot_pool(len: usize, run_len: usize, iters: usize) -> f64 {
+    let mut pool = host::DynamicSlotPool::new(len);
+    let mut live: Vec<usize> = Vec::with_capacity(256);
+    let started = std::time::Instant::now();
+    for step in 0..iters {
+        if let Some(slot) = pool.allocate(run_len) {
+            live.push(slot);
+        }
+        if live.len() >= 128 || (step & 1) == 1 && !live.is_empty() {
+            let idx = live.swap_remove(step % live.len());
+            let _ = pool.release_range(idx, run_len);
+        }
+    }
+    started.elapsed().as_nanos() as f64 / iters as f64
+}
+
 /// Runs `f` with the host heap of the title's largest view heap, if there is
 /// one (nothing is waited for).
 #[cfg(windows)]

@@ -139,6 +139,42 @@ pub(crate) fn journal_fast_path_stats() -> (u64, u64) {
     )
 }
 
+pub(crate) fn bench_journal_threads(threads: usize, iters_per_thread: usize) -> (f64, u64, u64) {
+    let base_piece = 130 * super::guard_pages::Bits::WORDS * 64;
+    let total_pages = threads * (1 << BUCKET_SHIFT);
+    for p in base_piece..base_piece + total_pages {
+        super::guard_pages::PUBLISHED.set(p);
+    }
+    let before = journal_fast_path_stats();
+    let began = std::time::Instant::now();
+    std::thread::scope(|s| {
+        for t in 0..threads {
+            s.spawn(move || {
+                let p0 = base_piece + t * (1 << BUCKET_SHIFT);
+                let mut copied = vec![next_asking() + 1; 8];
+                let mut out = Vec::new();
+                for step in 0..iters_per_thread {
+                    if step % 200 == 0 {
+                        // Periodic CPU write + copy refresh advances `copied` past `now`.
+                        let now = next_asking();
+                        note_pages([(p0 + (step % 8), WHOLE)], now);
+                        written_in_shards(p0, p0 + 8, &mut out);
+                        let refreshed_at = next_asking();
+                        copied.fill(refreshed_at);
+                    }
+                    let j = read_journal();
+                    let _ = nothing_new_in(&j, p0 * PAGE, (p0 + 8) * PAGE, p0, &copied, 0);
+                }
+            });
+        }
+    });
+    let elapsed_s = began.elapsed().as_secs_f64();
+    let after = journal_fast_path_stats();
+    super::guard_pages::PUBLISHED.clear_all(base_piece, base_piece + total_pages);
+    let ops = (threads * iters_per_thread) as f64;
+    (ops / elapsed_s / 1e6, after.0 - before.0, after.1 - before.1)
+}
+
 #[cfg(test)]
 pub(crate) fn reset_journal_fast_path_stats() {
     FAST_PATH_HITS.store(0, Ordering::Relaxed);

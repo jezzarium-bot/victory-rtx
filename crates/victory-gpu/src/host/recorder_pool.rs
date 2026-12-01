@@ -225,6 +225,84 @@ pub(super) fn reclaim_global_direct(completed_fence: u64) {
     }
 }
 
+/// Benchmarks multi-threaded D3D12 command list recording + batched submission
+/// + fence reclamation using [`CommandRecorderPool`] on the live adapter.
+pub(crate) fn bench_parallel_recording(
+    threads: usize,
+    rounds: usize,
+    lists_per_thread: usize,
+) -> Option<(f64, f64, RecorderPoolStats)> {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::core::Interface;
+
+    let host = super::host()?;
+    let pool = CommandRecorderPool::new(
+        host.device.clone(),
+        D3D12_COMMAND_LIST_TYPE_DIRECT,
+        (threads * lists_per_thread).max(16),
+    );
+    // SAFETY: local benchmark fence and event.
+    let fence: ID3D12Fence = unsafe { host.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.ok()?;
+    let event = unsafe { super::CreateEventW(None, false, false, None) }.ok()?;
+    if event.is_invalid() {
+        return None;
+    }
+
+    let started = std::time::Instant::now();
+    for round in 0..rounds {
+        let recorded: Vec<CommandRecorder> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    s.spawn(|| {
+                        let mut local = Vec::with_capacity(lists_per_thread);
+                        for _ in 0..lists_per_thread {
+                            let mut rec = pool.acquire().expect("acquire recorder");
+                            // SAFETY: valid open list.
+                            unsafe {
+                                rec.list().IASetPrimitiveTopology(
+                                    windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+                                );
+                            }
+                            rec.close().expect("close recorder");
+                            local.push(rec);
+                        }
+                        local
+                    })
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+
+        let cmd_lists: Vec<Option<ID3D12CommandList>> = recorded
+            .iter()
+            .map(|r| Some(r.list().cast::<ID3D12CommandList>().expect("cast list")))
+            .collect();
+        let fence_value = (round + 1) as u64;
+        // SAFETY: all lists are closed and match `host.queue`.
+        unsafe {
+            host.queue.ExecuteCommandLists(&cmd_lists);
+            let _ = host.queue.Signal(&fence, fence_value);
+            if fence.GetCompletedValue() < fence_value {
+                let _ = fence.SetEventOnCompletion(fence_value, event);
+                super::WaitForSingleObject(event, super::INFINITE);
+            }
+        }
+        for rec in recorded {
+            pool.recycle(rec, fence_value);
+        }
+        pool.reclaim(fence_value);
+    }
+
+    // SAFETY: benchmark handle cleanup.
+    unsafe {
+        let _ = CloseHandle(event);
+    }
+    let elapsed = started.elapsed();
+    let total_lists = (threads * rounds * lists_per_thread) as f64;
+    let ms = elapsed.as_secs_f64() * 1e3;
+    Some((ms, total_lists / elapsed.as_secs_f64(), pool.stats()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

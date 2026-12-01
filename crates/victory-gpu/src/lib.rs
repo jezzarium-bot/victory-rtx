@@ -44,6 +44,9 @@ pub mod frame;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod book;
 #[cfg(windows)]
+#[doc(hidden)]
+pub mod bench_hooks;
+#[cfg(windows)]
 mod gpudetile;
 #[cfg(windows)]
 mod heap;

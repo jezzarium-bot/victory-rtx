@@ -2,13 +2,16 @@ param(
     [string]$Label = "smoke",
     [ValidateSet("release", "diag")]
     [string]$Profile = "diag",
+    [ValidateSet("series-s", "series-x")]
+    [string]$Console = "series-s",
     [int]$DurationSec = 45,
     [string]$GameDir = "d:\GTA.6.Recomp-InsaneRamZes\Game",
     [string]$OutRoot = "C:\victory-rtx-runs",
     [switch]$HybridUma,
     [switch]$Thin,
-    [int]$CaptureEvery = 30,
-    [string]$BaselineDir = ""
+    [int]$CaptureEvery = 15,
+    [string]$BaselineDir = "",
+    [string]$LogLevel = "info"
 )
 
 $ErrorActionPreference = "Stop"
@@ -29,12 +32,41 @@ try {
         $Exe = "C:\victory-rtx-target\release\victory.exe"
     }
 
+    $GameExe = Join-Path $GameDir "game_scarlett_master.exe"
     if (-not (Test-Path $Exe)) {
         throw "Built binary not found at $Exe"
     }
-    if (-not (Test-Path $GameDir)) {
-        throw "Game directory not found at $GameDir"
+    if (-not (Test-Path $GameExe)) {
+        throw "Title executable not found at $GameExe"
     }
+
+    $env:VICTORY_GAME_DIR = $GameDir
+    $env:VICTORY_CACHE_DIR = Join-Path $env:LOCALAPPDATA "VIctory\cache"
+    $StreamlineDir = Join-Path $env:LOCALAPPDATA "VIctory\nvidia-sdk\Streamline\bin\x64"
+    if (Test-Path $StreamlineDir) {
+        $env:VICTORY_STREAMLINE_DIR = $StreamlineDir
+    }
+    $env:VICTORY_LOG = $LogLevel
+
+    # Standard runtime tuning from Play-VIctory.cmd
+    $env:VICTORY_AMBIENT_AIR = "1.5"
+    $env:VICTORY_TEXTURE_NO_WAIT = "1"
+    $env:VICTORY_RELAY = "2"
+    $env:VICTORY_WIDE_BACK = "1"
+    $env:VICTORY_CARD_REHASH_RUNS = "1"
+    $env:VICTORY_JOIN_COPIES = "1"
+    $env:VICTORY_INDIRECT_WINDOW = "1"
+    $env:VICTORY_RELAY_COPY = "1"
+    $env:VICTORY_CARD_STEPS = "2"
+    $env:VICTORY_INDIRECT_BATCH = "2"
+    $env:VICTORY_MAP_THREADS = "1"
+    $env:VICTORY_CARD_AWAKE = "1"
+    $env:VICTORY_SHOW_AFTER = "1"
+    $env:VICTORY_AMBIENT = "0.8"
+    $env:VICTORY_JOIN_PARTS = "8"
+    $env:VICTORY_UPLOAD_AHEAD = "1"
+    $env:VICTORY_LEVELS_ON_DEMAND = "1"
+    $env:VICTORY_CARD_BUFFERS_MIN_KB = "64"
 
     $env:VICTORY_TELEMETRY = Join-Path $RunDir "telemetry.jsonl"
     $env:VICTORY_CAPTURE = $RunDir
@@ -45,9 +77,10 @@ try {
 
     $StdoutLog = Join-Path $RunDir "stdout.log"
     $StderrLog = Join-Path $RunDir "stderr.log"
+    $Args = @("run", "`"$GameExe`"", "--console", $Console, "--execute")
 
     Write-Host "Starting timed run ($DurationSec s) -> $RunDir"
-    $Proc = Start-Process -FilePath $Exe -WorkingDirectory $GameDir `
+    $Proc = Start-Process -FilePath $Exe -ArgumentList $Args -WorkingDirectory $GameDir `
         -RedirectStandardOutput $StdoutLog -RedirectStandardError $StderrLog -PassThru
 
     $Finished = $Proc.WaitForExit($DurationSec * 1000)

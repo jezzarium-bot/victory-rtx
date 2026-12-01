@@ -62,3 +62,12 @@ At fork point (`7281175`), four monolith files held ~33,370 lines and scattered 
 - Parent modules (`dirty/mod.rs`, `shadow.rs`, `host.rs`, `draw.rs`) own shared types and define narrow `pub` / `pub(crate)` facades; internal helpers shared across sibling submodules use `pub(super)` rather than `pub(crate)`.
 - `#[cfg(test)]` suites live in dedicated `tests.rs` submodules so production code stays concise and readable.
 - All configuration switches flow through `crate::config::get()` (plus `VICTORY_AB` live overrides in `diagnostics` builds via `crate::ab::pick`), ready for Phase 2 (`PlacementTier` + `RebarRing` + `DirectL0`) without modifying unrelated crates.
+
+---
+
+## Phase 3 Parallel Submission & Low-Contention Architecture
+
+- **64-Shard Dirty Journal (`dirty/journal.rs`)**: Splits page tracking across `64` cache-line-aligned 4 MiB address buckets (`ShardSlot { max_write: AtomicU64, inner: RwLock<PageShard> }`) separated from `AHEAD` (`AheadState`). Clean ranges where `max_write <= floor` bypass all shard locks (`99.6–99.8%` fast-path hit rate observed live). Strict lock ordering commits `note_pages()` (`Release`) before updating `AHEAD` or `PUBLISHED`.
+- **Parallel D3D12 Recording (`host/recorder_pool.rs`, `list/thin.rs`)**: `CommandRecorderPool` manages reusable worker-exclusive `(ID3D12CommandAllocator, ID3D12GraphicsCommandList)` pairs retired behind GPU submission fences and reclaimed via `host/retire.rs::bury()`. In `list/thin.rs`, per-thread `TL_WORDS` caches eliminate global mutex contention during chunk handover.
+- **Descriptor Bitset & Draw Bind Dedup (`descriptor/host.rs`, `draw/cache.rs`)**: `DynamicSlotPool` packs NVIDIA's `393,216` dynamic slots into a `48 KiB` `u64` bitset with O(1) full-word skipping (`7.2–10.0 ns/op`), while `BindCache` + `IaCache` elide redundant per-draw `Set*Root*`, `IASetVertexBuffers`, and `IASetIndexBuffer` calls (invalidated cleanly at every `SetDescriptorHeaps`, `Set*RootSignature`, `SetComputeRoot32BitConstant`, single-slot `IASetVertexBuffers`, compute helper clobber, `reset`, and `replay` boundary).
+- **Telemetry & Visual Loop (`telemetry.rs`, `xtask/src/report.rs`, `scripts/capture-run.ps1`)**: Zero-overhead-when-off `VICTORY_TELEMETRY` JSONL frame logger paired with offline percentile + pure-Rust PNG anomaly/PSNR analysis (`cargo xtask report`).

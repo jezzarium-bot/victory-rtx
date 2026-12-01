@@ -21,7 +21,14 @@ Every captured PNG (`frame-*.png`) is automatically decoded and checked for:
 
 | Date | Label | Commit | Flags | Frames Captured | Status / Summary | Key Observations |
 | --- | --- | --- | --- | ---: | --- | --- |
-| Pending Phase 3.4 | `phase3-hybrid` | TBD | `--profile diag`, `VICTORY_HYBRID_UMA=1` | - | Scheduled | Live smoke + screenshot baseline capture |
+| 2026-11-30 | `phase3-hybrid` | `1e6e579` + Phase 3.4 | `--profile diag`, `VICTORY_HYBRID_UMA=1` | 1,380 frames (`960x540` PNGs) | **OK** (`0` dropped draws, `0.00%` magenta) | Clean boot through black loading (`frames 1..160`) into `ACCOUNT PICKER (Y) PLAYER (A)` UI (`mean_luma=33.2`, `std=8.2`). Sharp glyph/button rendering. |
+| 2026-11-30 | `phase3-hybrid-thin` | `1e6e579` + Phase 3.4 | `--profile diag`, `VICTORY_HYBRID_UMA=1`, `VICTORY_THIN=1` | 690 frames (`960x540` PNGs) | **OK** (`MAE=0.00`, `PSNR=99.00 dB` steady state) | Reached Account Picker UI ~48 frames earlier (`frame-176`); pixel-identical output (`frames 240..688`), 1%-low FPS improved `+4.2%`. |
+
+### Live Visual Inspection Notes (`phase3-hybrid` & `phase3-hybrid-thin`)
+
+- **`frame-1.png` – `frame-160.png`**: Expected initial splash/pre-swapchain black frames (`BLACK_FRAME`, 0 dropped draws).
+- **`frame-240.png` – `frame-1380.png` (`phase3-hybrid`) & `frame-176.png` – `frame-688.png` (`phase3-hybrid-thin`)**: Direct inspection of PNG captures confirmed clean dark slate UI backdrop with sharp white `ACCOUNT PICKER (Y) PLAYER (A)` button prompt at bottom-right (`0.1%` black, `0.1%` bright text highlights, `0.00%` magenta/NaN artifacts).
+- **Feedback-Loop Finding**: Automated runs idle on the Xbox `Account Picker` prompt without simulated `A`-button input, keeping draw complexity at ~9–11 draws/frame. Phase 4 live testing should optionally send an `A` input or drive saved/replay 3D scenes to capture world geometry & Streamline upscaling visuals.
 
 ---
 

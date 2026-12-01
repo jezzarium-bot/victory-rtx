@@ -32,11 +32,13 @@ Target hardware baseline: Intel Core i5-12600KF (6c/12t), ~27 GB RAM + 4 GB page
 - [x] Tune Tier 3: Dedicated VRAM (`DEFAULT` heap) + GPU compute detiling + size-gated `COPY` queue (`host/upq.rs` 4 MiB default under `VICTORY_HYBRID_UMA=1`) (`6941404`, `230e27a`)
 - [x] Validate correctness (`device_rebar_ring_uploads_wraps_and_reads_back_bit_exact`, `uma_bench` RTX 5070 Ti measurements, full test suites)
 
-## Phase 3 — Breaking the Single-Threaded CPU Submission Bottleneck
-- [ ] Shard dirty-page & guard-page locking (`dirty/`) by address bucket + lock-free clean-range epoch fast path
-- [ ] Parallelize host D3D12 command list recording (`CommandRecorderPool` across worker threads)
-- [ ] Optimize NVIDIA descriptor table release (`release_tables` on GPU fence completion + retry) and per-draw root/state deduplication
-- [ ] Benchmark against Phase 0 baseline
+## Phase 3 — Breaking the Single-Threaded CPU Submission Bottleneck & Telemetry Feedback Loop
+- [x] Push `victory-rtx` fork to GitHub (`jezzarium-bot/victory-rtx` via `gh` CLI) and maintain synchronized `origin/main` (`9b15e70`)
+- [x] Build telemetry & visual feedback tools: opt-in JSONL `telemetry.rs`, `VICTORY_CAPTURE_EVERY`, `cargo xtask report` (percentiles + PNG decoder/anomaly/PSNR diff), `scripts/capture-run.ps1`, and `docs/VISUAL-LOG.md` (`5dcefe6`)
+- [x] Shard dirty-page journal (`dirty/journal.rs`, `write_watch.rs`, `guard_pages.rs`) across 64 cache-line-aligned 4 MiB buckets with atomic `max_write` lock-free clean-range fast path (`c0e8cef`)
+- [x] Parallelize host D3D12 command list recording (`host/recorder_pool.rs` `CommandRecorderPool` + fence reclamation in `bury()`) and add `TL_WORDS` thread-local word buffer cache in `list/thin.rs` (`7f5daf9`)
+- [x] Replace dynamic descriptor `Vec<bool>` scan with 64-bit bitset `DynamicSlotPool` (`descriptor/host.rs`), wire `VICTORY_SPANS_QUICK`, and add inline per-draw root & IA binding dedup caches (`draw/cache.rs`) (`1e6e579`)
+- [x] Benchmark against Phase 0/2 baseline (`examples/cpu_bench.rs` + live `scripts/capture-run.ps1` + screenshot inspection)
 
 ## Phase 4 — NVIDIA VRAM Budget, Commit Reduction & Polish
 - [ ] Unified `VramBudget` coordinator integrated with Streamline DLSS / Frame Generation headroom
