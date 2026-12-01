@@ -1309,98 +1309,142 @@ fn lookup(address: u64, len: u64, any: bool) -> Option<Arc<Shadow>> {
     let entry = map.get_mut(&key)?;
     if entry.shadow.is_none() {
         let len = entry.end - key.0;
-        // Rounded up so that views ending in the buffer's last 256 bytes fit.
-        // Shaders write some buffers (unordered access), so not upload memory.
-        let size = len.next_multiple_of(1 << 16);
-        // In place, if asked for and the memory can be opened
-        // (`crate::inplace::place_for`): the buffer is the title's own
-        // memory. Not the big ones `cards` puts in the card's memory: those
-        // are read too often to stay in the PC's.
-        let big = cards() && (size >= card_limits().0 || card_all());
-        // Renderer port 1 (`crate::port`, `VICTORY_PORT_CONSTANTS=1`): the
-        // title's 32-bit graphics heap in place, big or not.
-        if let Some(placed) = crate::port::place_for(key.0, len, false) {
-            entry.shadow = Some(Arc::new(Shadow::placed(placed, key.0, len, false)));
-            return entry.shadow.clone();
-        }
-        if !big && let Some(placed) = crate::inplace::place_for(key.0, len, false) {
-            entry.shadow = Some(Arc::new(Shadow::placed(placed, key.0, len, false)));
-            return entry.shadow.clone();
-        }
-        // Write-combined memory with `VICTORY_WC_BAR`: one buffer in the card's
-        // memory that the CPU maps, no CPU's side, nothing sent, and what
-        // shaders write stays there ([`wc_bar`]).
-        if wc_bar()
-            && len >= wc_bar_min()
-            && is_write_combined(key.0, len)
-            && let Some((buffer, data)) = wc_mapped_for(size)
-        {
-            crate::host::name(&buffer, || {
-                format!("title buffer {:#x}+{len:#x} mapped on the card", key.0)
-            });
-            tracing::info!(
-                start = format_args!("{:#x}", key.0),
-                len,
-                "a write-combined buffer's host copy is in card memory the CPU maps"
-            );
-            // SAFETY: a live buffer.
-            let gpu = unsafe { buffer.GetGPUVirtualAddress() };
-            let mut shadow = Shadow::new(buffer, data, gpu, key.0, len);
-            shadow.mapped = true;
-            *shadow.wc.get_mut() = 2;
-            entry.shadow = Some(Arc::new(shadow));
-            return entry.shadow.clone();
-        }
-        let (buffer, data) = host()?.shared_buffer(size)?;
-        crate::host::name(&buffer, || format!("title buffer {:#x}+{len:#x}", key.0));
-        // A big one, with `cards`: shaders get a buffer in the card's own
-        // memory, and the one just made is the CPU's side.
-        let (buffer, card) = match card_for(size) {
-            Some(on_card) => {
-                crate::host::name(&on_card, || format!("title buffer {:#x}+{len:#x} on the card", key.0));
-                tracing::info!(
-                    start = format_args!("{:#x}", key.0),
-                    len,
-                    "a buffer's host copy is in the card's memory"
-                );
-                let card = Card {
-                    staging: buffer,
-                    before: std::sync::OnceLock::new(),
-                    before_lock: Mutex::new(()),
-                    dirty: Mutex::default(),
-                    sent: Mutex::default(),
-                touched: Default::default(),
-                me: std::sync::OnceLock::new(),
-                    size,
-                };
-                (on_card, Some(card))
-            }
-            None => (buffer, None),
-        };
-        // SAFETY: a live buffer.
-        let gpu = unsafe { buffer.GetGPUVirtualAddress() };
-        if len >= 16 << 20 {
-            tracing::info!(
-                start = format_args!("{:#x}", key.0),
-                len,
-                "large buffer copied to the host"
-            );
-        } else {
-            tracing::debug!(
-                start = format_args!("{:#x}", key.0),
-                len,
-                "buffer copied to the host"
-            );
-        }
-        let mut shadow = Shadow::new(buffer, data, gpu, key.0, len);
-        shadow.card = card;
-        let shadow = Arc::new(shadow);
-        if shadow.card.is_some() {
-            carded(&shadow);
-        }
-        entry.shadow = Some(shadow);
+        entry.shadow = allocate_shadow_buffer(key.0, len);
     }
     entry.shadow.clone()
+}
+
+fn allocate_shadow_buffer(start: u64, len: u64) -> Option<Arc<Shadow>> {
+    // Rounded up so that views ending in the buffer's last 256 bytes fit.
+    // Shaders write some buffers (unordered access), so not upload memory.
+    let size = len.next_multiple_of(1 << 16);
+    let hybrid = crate::config::get().memory.hybrid_uma;
+    let big = cards() && (size >= card_limits().0 || card_all());
+
+    if hybrid {
+        let host_ref = host()?;
+        let is_wc = is_write_combined(start, len);
+        let pinned_host_visible = crate::port::wanted(start, len);
+        let direct_l0_available = pinned_host_visible || crate::inplace::level() >= 2;
+        let rebar_available = host_ref.mapped_card_memory();
+        let stats = super::policy::AccessStats {
+            cpu_writes: if is_wc { 8 } else { 1 },
+            gpu_reads: 1,
+            gpu_writes: 0,
+            size_bytes: size,
+            alias_count: 1,
+            write_combined: is_wc,
+            pinned_host_visible,
+        };
+        let tier = super::policy::PlacementTier::select(&stats, rebar_available, direct_l0_available);
+        match tier {
+            super::policy::PlacementTier::DirectL0 => {
+                if let Some(placed) = crate::port::place_for(start, len, false)
+                    .or_else(|| if !big { crate::inplace::place_for(start, len, false) } else { None })
+                {
+                    super::policy::note_placement(super::policy::PlacementTier::DirectL0, size);
+                    return Some(Arc::new(Shadow::placed(placed, start, len, false)));
+                }
+            }
+            super::policy::PlacementTier::RebarRing => {
+                let allow_rebar = (wc_bar() && len >= wc_bar_min() && is_wc)
+                    || (is_wc && len <= super::policy::REBAR_MAX_SLICE_BYTES);
+                if allow_rebar && let Some(shadow) = try_wc_mapped_shadow(start, len, size) {
+                    super::policy::note_placement(super::policy::PlacementTier::RebarRing, size);
+                    return Some(shadow);
+                }
+                super::policy::note_rebar_fallback();
+            }
+            super::policy::PlacementTier::VramShadow => {}
+        }
+    } else {
+        // Legacy default placement path when `VICTORY_HYBRID_UMA` is off.
+        if let Some(placed) = crate::port::place_for(start, len, false) {
+            return Some(Arc::new(Shadow::placed(placed, start, len, false)));
+        }
+        if !big && let Some(placed) = crate::inplace::place_for(start, len, false) {
+            return Some(Arc::new(Shadow::placed(placed, start, len, false)));
+        }
+        if wc_bar()
+            && len >= wc_bar_min()
+            && is_write_combined(start, len)
+            && let Some(shadow) = try_wc_mapped_shadow(start, len, size)
+        {
+            return Some(shadow);
+        }
+    }
+
+    let (buffer, data) = host()?.shared_buffer(size)?;
+    crate::host::name(&buffer, || format!("title buffer {start:#x}+{len:#x}"));
+    // A big one, with `cards`: shaders get a buffer in the card's own
+    // memory, and the one just made is the CPU's side.
+    let (buffer, card) = match card_for(size) {
+        Some(on_card) => {
+            crate::host::name(&on_card, || format!("title buffer {start:#x}+{len:#x} on the card"));
+            tracing::info!(
+                start = format_args!("{start:#x}"),
+                len,
+                "a buffer's host copy is in the card's memory"
+            );
+            let card = Card {
+                staging: buffer,
+                before: std::sync::OnceLock::new(),
+                before_lock: Mutex::new(()),
+                dirty: Mutex::default(),
+                sent: Mutex::default(),
+                touched: Default::default(),
+                me: std::sync::OnceLock::new(),
+                size,
+            };
+            (on_card, Some(card))
+        }
+        None => (buffer, None),
+    };
+    // SAFETY: a live buffer.
+    let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+    if len >= 16 << 20 {
+        tracing::info!(
+            start = format_args!("{start:#x}"),
+            len,
+            "large buffer copied to the host"
+        );
+    } else {
+        tracing::debug!(
+            start = format_args!("{start:#x}"),
+            len,
+            "buffer copied to the host"
+        );
+    }
+    let mut shadow = Shadow::new(buffer, data, gpu, start, len);
+    shadow.card = card;
+    let shadow = Arc::new(shadow);
+    if shadow.card.is_some() {
+        carded(&shadow);
+    }
+    if hybrid {
+        super::policy::note_placement(super::policy::PlacementTier::VramShadow, size);
+        static LOGGED: std::sync::Once = std::sync::Once::new();
+        LOGGED.call_once(|| {
+            tracing::info!(summary = %super::policy::summary(), "Hybrid Windows UMA active");
+        });
+    }
+    Some(shadow)
+}
+
+fn try_wc_mapped_shadow(start: u64, len: u64, size: u64) -> Option<Arc<Shadow>> {
+    let (buffer, data) = wc_mapped_for(size)?;
+    crate::host::name(&buffer, || format!("title buffer {start:#x}+{len:#x} mapped on the card"));
+    tracing::info!(
+        start = format_args!("{start:#x}"),
+        len,
+        "a write-combined buffer's host copy is in card memory the CPU maps"
+    );
+    // SAFETY: a live buffer.
+    let gpu = unsafe { buffer.GetGPUVirtualAddress() };
+    let mut shadow = Shadow::new(buffer, data, gpu, start, len);
+    shadow.mapped = true;
+    *shadow.wc.get_mut() = 2;
+    Some(Arc::new(shadow))
 }
 
 /// Titles also use memory outside any buffer object as GPU memory (

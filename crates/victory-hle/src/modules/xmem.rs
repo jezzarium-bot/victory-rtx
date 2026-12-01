@@ -47,6 +47,36 @@ pub(crate) fn on_wine() -> bool {
     *WINE
 }
 
+/// Pure policy returning the maximum byte size of a physical-page section that
+/// should be created with `SEC_COMMIT` instead of `SEC_RESERVE`.
+///
+/// On Windows under [`VICTORY_HYBRID_UMA=1`], sections up to `256 MiB` are
+/// committed up front so `OpenExistingHeapFromFileMapping` (Tier 1 DirectL0)
+/// can open them zero-copy without risking the host commit ceiling on 6+ GiB
+/// page pools.
+fn section_commit_limit_bytes(on_wine: bool, commit_mb: Option<u64>, hybrid_uma: bool) -> u64 {
+    if on_wine {
+        u64::MAX
+    } else if let Some(mb) = commit_mb {
+        mb.saturating_mul(1 << 20)
+    } else if hybrid_uma {
+        256 << 20
+    } else {
+        0
+    }
+}
+
+fn section_commit_limit() -> u64 {
+    static LIMIT: LazyLock<u64> = LazyLock::new(|| {
+        let commit_mb = std::env::var("VICTORY_XMEM_SECTION_COMMIT_MB")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok());
+        let hybrid_uma = std::env::var_os("VICTORY_HYBRID_UMA").is_some_and(|v| v == "1");
+        section_commit_limit_bytes(on_wine(), commit_mb, hybrid_uma)
+    });
+    *LIMIT
+}
+
 /// Standard memory the title has handed to the system.
 static TRANSFERRED: AtomicUsize = AtomicUsize::new(0);
 
@@ -733,24 +763,42 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     let Some(size) = n.checked_mul(PAGE).filter(|&s| s > 0) else {
         return 0;
     };
-    // A pagefile-backed section of `size` bytes, its pages committed when
-    // first mapped or written (`commit`): the title asks for 6.1
-    // GiB at once, which a busy host often cannot commit (error 1450).
+    // A pagefile-backed section of `size` bytes, committed up front only within
+    // the safe `section_commit_limit` threshold (and always on Wine), falling
+    // back to `SEC_RESERVE` if the commit limit rejects upfront allocation.
+    let want_commit = (size as u64) <= section_commit_limit();
+    let mut committed = want_commit;
     // SAFETY: plain section creation.
-    let handle = unsafe {
+    let mut handle = unsafe {
         CreateFileMappingW(
             INVALID_HANDLE_VALUE,
             std::ptr::null(),
-            // Under Wine a committed section is a sparse file, free until
-            // touched, and committing a reserved one page by page costs a
-            // wineserver request each that scans every range committed so
-            // far: commit it whole there.
-            PAGE_READWRITE | if on_wine() { SEC_COMMIT } else { SEC_RESERVE },
+            PAGE_READWRITE | if want_commit { SEC_COMMIT } else { SEC_RESERVE },
             (size as u64 >> 32) as u32,
             size as u32,
             std::ptr::null(),
         )
     };
+    if handle.is_null() && want_commit {
+        let error = std::io::Error::last_os_error();
+        tracing::debug!(
+            size,
+            %error,
+            "SEC_COMMIT section rejected; retrying with SEC_RESERVE"
+        );
+        committed = false;
+        // SAFETY: plain fallback section creation with `SEC_RESERVE`.
+        handle = unsafe {
+            CreateFileMappingW(
+                INVALID_HANDLE_VALUE,
+                std::ptr::null(),
+                PAGE_READWRITE | SEC_RESERVE,
+                (size as u64 >> 32) as u32,
+                size as u32,
+                std::ptr::null(),
+            )
+        };
+    }
     if handle.is_null() {
         let error = std::io::Error::last_os_error();
         tracing::warn!(n, %error, "XMemAllocatePhysicalPages failed");
@@ -761,11 +809,12 @@ pub extern "system" fn XMemAllocatePhysicalPages(
     tracing::debug!(
         n,
         flags = format_args!("{flags:#x}"),
+        committed,
         "XMemAllocatePhysicalPages"
     );
     // For the GPU side's in-place census: only a committed section can be
     // opened as a host heap.
-    victory_gpu::title_memory_section(handle as usize, size as u64, on_wine());
+    victory_gpu::title_memory_section(handle as usize, size as u64, committed);
     let section = Arc::new(Section {
         handle,
         pages: n,
@@ -3837,5 +3886,27 @@ mod tests {
         assert!(page_window(&[a[0], b[0]], 0, PAGE).is_some());
         assert_eq!(XMemFreePhysicalPages(3, a.as_ptr()), 1);
         assert_eq!(XMemFreePhysicalPages(1, b.as_ptr()), 1);
+    }
+
+    #[test]
+    fn section_commit_limit_wine_commits_all() {
+        assert_eq!(section_commit_limit_bytes(true, None, false), u64::MAX);
+        assert_eq!(section_commit_limit_bytes(true, Some(0), true), u64::MAX);
+    }
+
+    #[test]
+    fn section_commit_limit_windows_default_is_zero() {
+        assert_eq!(section_commit_limit_bytes(false, None, false), 0);
+    }
+
+    #[test]
+    fn section_commit_limit_hybrid_uma_caps_at_256_mib() {
+        assert_eq!(section_commit_limit_bytes(false, None, true), 256 << 20);
+    }
+
+    #[test]
+    fn section_commit_limit_respects_explicit_override() {
+        assert_eq!(section_commit_limit_bytes(false, Some(0), true), 0);
+        assert_eq!(section_commit_limit_bytes(false, Some(512), false), 512 << 20);
     }
 }

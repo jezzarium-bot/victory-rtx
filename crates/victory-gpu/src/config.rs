@@ -64,7 +64,6 @@ pub(crate) struct SubmitConfig {
 /// Windows unified-memory, VRAM shadow, ReBAR, and budget settings.
 #[derive(Debug, Clone)]
 pub(crate) struct MemoryConfig {
-    #[allow(dead_code)]
     pub(crate) hybrid_uma: bool,
     pub(crate) rebar_ring_mb: u64,
     pub(crate) rebar_scratch: bool,
@@ -325,8 +324,11 @@ impl GpuConfig {
                 inplace_probe: parse_num::<u8>(s("VICTORY_INPLACE_PROBE", &mut var).as_deref())
                     .unwrap_or(0),
                 inplace_mb: parse_num::<u64>(s("VICTORY_INPLACE_MB", &mut var).as_deref()),
-                port_constants: s("VICTORY_PORT_CONSTANTS", &mut var)
-                    .is_some_and(|v| v.trim() == "1"),
+                port_constants: match s("VICTORY_PORT_CONSTANTS", &mut var).as_deref().map(str::trim) {
+                    Some("1") => true,
+                    Some("0") => false,
+                    _ => hybrid_uma,
+                },
                 wc_bar: asked("VICTORY_WC_BAR", &mut var),
                 wc_bar_min_bytes: parse_num::<u64>(
                     s("VICTORY_WC_BAR_MIN_KB", &mut var).as_deref(),
@@ -502,6 +504,7 @@ mod tests {
         });
         assert!(cfg.memory.hybrid_uma);
         assert!(cfg.memory.rebar_scratch);
+        assert!(cfg.memory.port_constants);
         assert_eq!(cfg.memory.rebar_ring_mb, 128);
         assert_eq!(cfg.submit.upload_queue_min_bytes, Some(4 << 20));
         assert_eq!(cfg.texture.gpu_detile, DetileMode::On);
