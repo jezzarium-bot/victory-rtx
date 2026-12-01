@@ -1,0 +1,53 @@
+# victory-rtx Roadmap
+
+A modular, low-coupling, high-cohesion Windows + NVIDIA RTX fork of [foxhound](https://github.com/readmet3xt-lab/foxhound) (itself a fork of VIctory), combining proven optimizations from `VIctory-NVIDIA` with a 3-tier Hybrid Windows UMA design, parallel D3D12 submission, tight VRAM residency, and an RTX-native DXR `RayQuery` prototype.
+
+Base commit: `7281175` (`foxhound`)  
+Target hardware baseline: Intel Core i5-12600KF (6c/12t), ~27 GB RAM + 4 GB pagefile (31 GB commit), NVIDIA GeForce RTX 5070 Ti (16 GB VRAM), Windows 11 Pro 26300.
+
+---
+
+## Phase 0 — Fork Setup, Hardware Probes, Baseline & Cherry-Picks
+- [x] Clone `d:\foxhound` (`7281175`) to `d:\victory-rtx`, set `upstream` and `vi-nvidia` remotes
+- [x] Initialize `docs/ROADMAP.md`, `docs/PROGRESS.md`, `docs/ARCHITECTURE-RTX.md`, `docs/BENCHMARKS.md`
+- [ ] Verify baseline release & `diag` builds and full test suites (`victory-*`)
+- [ ] Run RTX 5070 Ti D3D12, `inplace`, ReBAR (`GPU_UPLOAD`), DXR Tier 1.1, and Streamline probes
+- [ ] Cherry-pick `108a897` (XMem physical page-ID recycling)
+- [ ] Cherry-pick `e179a70` (Epoch-validated texture reads)
+- [ ] Cherry-pick `e1dc770` (GPU compute texture detiling, `VICTORY_GPU_DETILE`)
+- [ ] Cherry-pick `6da6be5` + `ef87380` + `cf9a417` (Size-gated fenced `COPY` queue buffer uploads, `VICTORY_UPLOAD_QUEUE`)
+
+## Phase 1 — Architectural Cleanup & De-Monolithing `victory-gpu`
+- [ ] Centralize `VICTORY_*` runtime switches into typed `crates/victory-gpu/src/config.rs` (`GpuConfig`) and prune dead legacy branches
+- [ ] Decompose `watch.rs` → `crates/victory-gpu/src/dirty/` (`mod.rs`, `journal.rs`, `write_watch.rs`, `guard_pages.rs`, `aliasing.rs`)
+- [ ] Decompose `shadow.rs` → `crates/victory-gpu/src/shadow/` (`mod.rs`, `policy.rs`, `vram.rs`, `refresh.rs`, `readback.rs`, `rebar.rs`)
+- [ ] Decompose `host.rs` → `crates/victory-gpu/src/host/` (`device.rs`, `retire.rs`, `budget.rs`, `submit.rs`, `record.rs`, `compare.rs`)
+- [ ] Decompose `draw.rs` → `crates/victory-gpu/src/draw/` (`mod.rs`, `descriptors.rs`, `bakes.rs`, `bindless.rs`)
+- [ ] Run clippy (`-D warnings`), full tests, `xtask policy`, update docs, and complete Phase 1 checkpoint review
+
+## Phase 2 — 3-Tier Hybrid Windows UMA Architecture
+- [ ] Implement access-pattern profiler & placement policy (`shadow/policy.rs`)
+- [ ] Implement Tier 1: Direct zero-copy L0 (`OpenExistingHeapFromFileMapping` / `OpenExistingHeapFromAddress1` + `SEC_COMMIT` opt-in in `xmem.rs`) for CPU-heavy / readback-heavy / small control buffers
+- [ ] Implement Tier 2: Fenced multi-frame ring-buffered ReBAR (`D3D12_HEAP_TYPE_GPU_UPLOAD`, `shadow/rebar.rs`) for `PAGE_WRITECOMBINE` and per-frame dynamic streams
+- [ ] Tune Tier 3: Dedicated VRAM (`DEFAULT` heap) + GPU compute detiling + size-gated `COPY` queue (`host/upq.rs`)
+- [ ] Validate correctness (`VICTORY_REFRESH_CHECK` / GPU tests) and PCIe impact
+
+## Phase 3 — Breaking the Single-Threaded CPU Submission Bottleneck
+- [ ] Shard dirty-page & guard-page locking (`dirty/`) by address bucket + lock-free clean-range epoch fast path
+- [ ] Parallelize host D3D12 command list recording (`CommandRecorderPool` across worker threads)
+- [ ] Optimize NVIDIA descriptor table release (`release_tables` on GPU fence completion + retry) and per-draw root/state deduplication
+- [ ] Benchmark against Phase 0 baseline
+
+## Phase 4 — NVIDIA VRAM Budget, Commit Reduction & Polish
+- [ ] Unified `VramBudget` coordinator integrated with Streamline DLSS / Frame Generation headroom
+- [ ] Host RAM / commit reduction (allocator/staging pool caps, skip duplicate CPU mirrors for Tier 1/2)
+- [ ] Extend `crates/victory-hle/src/modules/dsp/convolve.rs` to 512-frame & 2-channel stereo convolution + unit tests
+- [ ] Live smoke test & visual/stability audit
+
+## Phase 5 — RTX-Native Hardware Ray Tracing Prototype (DXR `RayQuery`)
+- [ ] `crates/victory-gpu/src/rt/bvh_extract.rs`: Extract triangles & instances from rehydrated Xbox 64-byte/128-byte BVH nodes
+- [ ] `crates/victory-gpu/src/rt/dxr.rs`: D3D12 DXR Tier 1.1 (`ID3D12Device5`) BLAS/TLAS builder & instance manager (`VICTORY_DXR_RT=1`)
+- [ ] `crates/victory-shader/src/emit/dxr.rs`: Lower ray-intersection tests to SM 6.5+ `RayQuery` (`TraceRayInline`)
+- [ ] Route BVH compacted-size readbacks through Tier 1 (`DirectL0`) to eliminate dynamic BVH overlap corruption
+- [ ] Automated RTX 5070 Ti GPU verification test comparing DXR `RayQuery` results against `crates/victory-shader/src/bvh.rs` reference
+- [ ] Final audit, clippy, full test suite, `xtask policy`, and documentation wrap-up
