@@ -18,12 +18,12 @@ Target hardware baseline: Intel Core i5-12600KF (6c/12t), ~27 GB RAM + 4 GB page
 - [x] Cherry-pick `6da6be5` + `ef87380` + `cf9a417` (Size-gated fenced `COPY` queue buffer uploads, `VICTORY_UPLOAD_QUEUE`)
 
 ## Phase 1 — Architectural Cleanup & De-Monolithing `victory-gpu`
-- [ ] Centralize `VICTORY_*` runtime switches into typed `crates/victory-gpu/src/config.rs` (`GpuConfig`) and prune dead legacy branches
-- [ ] Decompose `watch.rs` → `crates/victory-gpu/src/dirty/` (`mod.rs`, `journal.rs`, `write_watch.rs`, `guard_pages.rs`, `aliasing.rs`)
-- [ ] Decompose `shadow.rs` → `crates/victory-gpu/src/shadow/` (`mod.rs`, `policy.rs`, `vram.rs`, `refresh.rs`, `readback.rs`, `rebar.rs`)
-- [ ] Decompose `host.rs` → `crates/victory-gpu/src/host/` (`device.rs`, `retire.rs`, `budget.rs`, `submit.rs`, `record.rs`, `compare.rs`)
-- [ ] Decompose `draw.rs` → `crates/victory-gpu/src/draw/` (`mod.rs`, `descriptors.rs`, `bakes.rs`, `bindless.rs`)
-- [ ] Run clippy (`-D warnings`), full tests, `xtask policy`, update docs, and complete Phase 1 checkpoint review
+- [x] Centralize `VICTORY_*` runtime switches into typed `crates/victory-gpu/src/config.rs` (`GpuConfig`) and prune dead legacy branches (`6f6a20d`)
+- [x] Decompose `watch.rs` → `crates/victory-gpu/src/dirty/` (`mod.rs`, `journal.rs`, `write_watch.rs`, `guard_pages.rs`, `aliasing.rs`, `tests.rs`) (`8b1d869`)
+- [x] Decompose `shadow.rs` → `shadow.rs` + `crates/victory-gpu/src/shadow/` (`policy.rs`, `rebar.rs`, `vram.rs`, `refresh.rs`, `readback.rs`, `tests.rs`) (`92f2033`)
+- [x] Decompose `host.rs` → `host.rs` + `crates/victory-gpu/src/host/` (`retire.rs`, `device.rs`, `budget.rs`, `late.rs`, `submit.rs`, `record.rs`, `tests.rs`) (`d32e611`)
+- [x] Decompose `draw.rs` → `draw.rs` + `crates/victory-gpu/src/draw/` (`bakes.rs`, `bindless.rs`, `descriptors.rs`, `tests.rs`) (`fe456de`)
+- [x] Run workspace `clippy --workspace --all-targets -- -D warnings`, full `victory-gpu` tests (`487 passed; 0 failed`), `diag` check, `xtask policy`, update docs, and complete Phase 1 checkpoint review
 
 ## Phase 2 — 3-Tier Hybrid Windows UMA Architecture
 - [ ] Implement access-pattern profiler & placement policy (`shadow/policy.rs`)

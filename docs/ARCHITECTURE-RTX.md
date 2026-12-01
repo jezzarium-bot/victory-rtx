@@ -18,21 +18,47 @@ Living architectural map of `d:\victory-rtx`, focused on clean module boundaries
 
 ---
 
-## Baseline Monolith Hotspots (To Be Decomposed in Phase 1)
-At fork point (`7281175`), CPU submission & UMA logic in `crates/victory-gpu/src/` is concentrated in four oversized modules:
-- `host.rs` (~13,415 lines): device creation, retirement, VRAM/RAM budgets, submission prep/send, command recording, GPU compare shaders
-- `shadow.rs` (~7,319 lines): host shadow copies, VRAM backing, CPU→GPU refresh, GPU→CPU readbacks, experimental `WC_BAR`
-- `draw.rs` (~6,720 lines): draw/dispatch state, descriptor resolution, bake uploads, bindless texture pass
-- `watch.rs` (~5,918 lines): `MEM_WRITE_WATCH`, `PAGE_READONLY` guard faults, epoch journal, multi-view physical-page aliasing
+## Phase 1 Modular Architecture (Completed)
+At fork point (`7281175`), four monolith files held ~33,370 lines and scattered `OnceLock`/`env::var` helpers across `crates/victory-gpu/src/`:
+- `watch.rs` (~5,918 lines) → **`dirty/` + `watch.rs` facade** (`8b1d869`)
+- `shadow.rs` (~7,319 lines) → **`shadow/` + `shadow.rs` root** (`92f2033`)
+- `host.rs` (~13,415 lines) → **`host/` + `host.rs` root** (`d32e611`)
+- `draw.rs` (~6,720 lines) → **`draw/` + `draw.rs` root** (`fe456de`)
 
-In addition, 115+ `VICTORY_*` environment variables are read via scattered `OnceLock` helpers across `victory-gpu`.
+### Current Module Tree & Measured Line Counts
+- **`crates/victory-gpu/src/config.rs`** (472 lines, `6f6a20d`):
+  - Single typed `GpuConfig` initialized once via `OnceLock` with `SubmitConfig`, `MemoryConfig`, `DirtyConfig`, `TextureConfig`, `RtConfig` (includes `dxr_rt`), and `DiagConfig`. Deterministic `from_lookup` unit-tested without global env mutation.
+- **`crates/victory-gpu/src/dirty/`** (thin `watch.rs` facade: 14 lines):
+  - `mod.rs` (50): Narrow `pub` / `pub(crate)` re-exports (`SoftViews`, `kernel_writing`, `writing`, `writes*`, `guard_ahead`, `landed_*`, etc.).
+  - `journal.rs` (347): `PAGE` / sub-page `PARTS` dirty bitmap, `Journal` epoch map, `Tracked`, `nothing_new_in`, lock-wait counters.
+  - `write_watch.rs` (795): `GetWriteWatch` interrogation, overlap-serialized `ASKING`/`Askings`, `ask_ahead`/`ask_early`/`ask_once` prefetching.
+  - `guard_pages.rs` (1,930): Vectored exception handler (`install`/`on_write`), atomic bitmaps (`PUBLISHED`, `PROTECTED`, `OPENING`, `BESIDE`), unlocked write faults, `Guards`, `Landed`.
+  - `aliasing.rs` (684): Multi-view physical-page alias coherency (`cover`, `protect_alias`), DirectStorage `title_memory_written`, mapping-change coordination, lazy/soft views.
+  - `tests.rs` (2,164): Unit and concurrency test suites cleanly isolated behind `#[cfg(test)]`.
+- **`crates/victory-gpu/src/shadow/`** (root `shadow.rs`: 398 lines):
+  - `policy.rs` (143): Phase 2 `PlacementTier::{DirectL0, RebarRing, VramShadow}`, `AccessStats`, `PlacementTier::select()` pure classifier + unit tests.
+  - `rebar.rs` (204): Phase 2 `RebarConfig`, `RebarSlice`, `RebarRing` fence-retired ring allocator bookkeeping + unit tests.
+  - `vram.rs` (2,248): Card/window VRAM allocation caps, card-side buffer creation, buffer registry (`BUFFERS`), window grid (`LOOSE`), `EXACT` recycled buffer pool.
+  - `refresh.rs` (1,366): Snapshot pool, diff scanners, parallel `Workers` (`wide*`), partial-page updates, idle window reclamation.
+  - `readback.rs` (1,741): GPU→CPU copy-back, relay `Flights`/`merge_piece`, write-combined tracking & bypass (`WC_BAR`/`WC_NO_BACK`).
+  - `tests.rs` (1,533): Buffer, window, relay, and exact-pool unit tests.
+- **`crates/victory-gpu/src/host/`** (root `host.rs`: 412 lines):
+  - New submodules alongside existing 14 `host/*` helpers (`aside`, `awake`, `card_steps`, `indirects`, `panel`, `place`, `send`, `spans`, `stamps`, `torn`, `traffic`, `two_queues`, `upcheck`, `upq`):
+  - `retire.rs` (893): Fence retirement queue, `bury` loop, `TRAIL`, `CardClock`, `PREPARING`/`MADE`/`ALIVE`/`LISTS`.
+  - `device.rs` (2,443): D3D12 device/adapter/queue init, `on_failure`, twin `PlanePass` composer, DXGI `Presenter`/`Meter`, window helpers.
+  - `budget.rs` (840): DRED switches, chunk `Scratch`/`Spare` pools, GPU compare shaders (`CARD_COMPARE*`), `ListUpload` pool, `Step`.
+  - `late.rs` (1,817): Late-wait `Flight` scheduling, background `RelayBack` merge, `Handoff`/`SENDS`, blame tracking.
+  - `submit.rs` (3,779): Command list submission assembly, refresh batching (`Batch`), `ByCopy`, `Split`, `ExecuteCommandLists`.
+  - `record.rs` (2,070): `HostList` recording methods, safe mapped title memory reads/writes (`copy_mapped`, `read_sparse`, `write_mapped`).
+  - `tests.rs` (1,376): Device naming, late-wait, relay, scratch, and refresh batch tests.
+- **`crates/victory-gpu/src/draw/`** (root `draw.rs`: 1,137 lines):
+  - `bakes.rs` (717): One-shot character/decoration bake heuristics and pre-draw early texture pass budgets.
+  - `bindless.rs` (1,488): `HeapRanges`, dynamic slot sweeping, per-frame staging budget (`texspk_*`), bindless heap buffer/texture passes.
+  - `descriptors.rs` (2,974): Draw/dispatch preparation (`prepare_for`, `bind`), root/table binding, `host_signature`, indirect execution, viewport/scissor setters.
+  - `tests.rs` (547): Heap range, dispatch group, record hash, and staging budget tests.
+- **`crates/victory-gpu/src/rt/` & `crates/victory-shader/src/emit/dxr.rs`** *(Phase 5)*: Modular DXR Tier 1.1 BLAS/TLAS + `RayQuery` hardware RT path.
 
----
-
-## Target Modular Architecture (Phases 1–5)
-1. **`crates/victory-gpu/src/config.rs`**: Single typed `GpuConfig` initialized once from env vars.
-2. **`crates/victory-gpu/src/dirty/`**: Address-sharded `write_watch`, `guard_pages`, `journal`, and `aliasing`.
-3. **`crates/victory-gpu/src/shadow/`**: 3-tier Hybrid Windows UMA (`policy`, `DirectL0` via `inplace`/`port`, `RebarRing` via `shadow/rebar.rs`, `VramShadow` via `vram.rs`/`refresh.rs`/`readback.rs`).
-4. **`crates/victory-gpu/src/host/`**: Clean split of `device`, `retire`, `budget`, `submit`, `record`, `compare`, plus `upq` (size-gated `COPY` queue) and `send`.
-5. **`crates/victory-gpu/src/draw/`**: Clean split of `mod`, `descriptors`, `bakes`, `bindless`.
-6. **`crates/victory-gpu/src/rt/` & `crates/victory-shader/src/emit/dxr.rs`**: Modular DXR Tier 1.1 BLAS/TLAS + `RayQuery` hardware RT path.
+### Coupling & Ownership Principles
+- Parent modules (`dirty/mod.rs`, `shadow.rs`, `host.rs`, `draw.rs`) own shared types and define narrow `pub` / `pub(crate)` facades; internal helpers shared across sibling submodules use `pub(super)` rather than `pub(crate)`.
+- `#[cfg(test)]` suites live in dedicated `tests.rs` submodules so production code stays concise and readable.
+- All configuration switches flow through `crate::config::get()` (plus `VICTORY_AB` live overrides in `diagnostics` builds via `crate::ab::pick`), ready for Phase 2 (`PlacementTier` + `RebarRing` + `DirectL0`) without modifying unrelated crates.
