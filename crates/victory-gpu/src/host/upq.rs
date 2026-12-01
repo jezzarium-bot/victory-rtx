@@ -11,17 +11,7 @@ use std::sync::atomic::AtomicU64;
 /// `N` MiB, so small handoffs keep their original position and the queue is only
 /// used where there is enough work to hide.
 fn threshold() -> Option<u64> {
-    static THRESHOLD: OnceLock<Option<u64>> = OnceLock::new();
-    *THRESHOLD.get_or_init(|| {
-        let asked = std::env::var("VICTORY_UPLOAD_QUEUE").ok()?;
-        match asked.trim().parse::<u64>().ok()? {
-            0 => None,
-            1 => Some(0),
-            // A MiB count too large to represent is a mistake in the setting, not a threshold: it
-            // takes the same path as an unreadable one rather than wrapping into a small gate.
-            mebibytes => mebibytes.checked_mul(1 << 20),
-        }
-    })
+    crate::config::get().submit.upload_queue_min_bytes
 }
 
 pub(super) fn on() -> bool {

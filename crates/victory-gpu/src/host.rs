@@ -441,8 +441,7 @@ pub(crate) fn references(object: &impl Interface) -> u32 {
 fn sweep() {
     // The in-place probe and census, if asked for (`VICTORY_INPLACE_PROBE`).
     crate::inplace::tick();
-    static ON: OnceLock<bool> = OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var_os("VICTORY_SWEEP").is_none_or(|v| v != "0")) {
+    if !crate::config::get().diag.sweep {
         return;
     }
     static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -535,7 +534,7 @@ fn bury_lag() -> u64 {
     static LAG: OnceLock<u64> = OnceLock::new();
     *LAG.get_or_init(|| {
         let default = if crate::residency::limited_host_ram() { 16 } else { 64 };
-        std::env::var("VICTORY_BURY_LAG").ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+        crate::config::get().submit.bury_lag.unwrap_or(default)
     })
 }
 
@@ -572,7 +571,7 @@ fn bury(finished: u64) {
     // runs opt5-tl, opt6-w8. The bound is far now, the priority normal.)
     static ASIDE: OnceLock<Option<Mutex<std::sync::mpsc::Sender<Vec<(u64, Retired)>>>>> = OnceLock::new();
     let aside = ASIDE.get_or_init(|| {
-        if std::env::var_os("VICTORY_BURY_ASIDE").is_some_and(|v| v == "0") {
+        if !crate::config::get().submit.bury_aside {
             return None;
         }
         let (sender, receiver) = std::sync::mpsc::channel::<Vec<(u64, Retired)>>();
@@ -697,8 +696,7 @@ static TRAIL: Mutex<std::collections::VecDeque<(u64, u32, String)>> = Mutex::new
 const TRAIL_MOST: usize = 96;
 
 fn trail_on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_TRAIL").is_none_or(|v| v != "0"))
+    crate::config::get().diag.trail
 }
 
 /// Microseconds since the first call.
@@ -1001,8 +999,7 @@ pub(crate) fn made_host() -> Option<&'static Host> {
 fn vram_budget_cap() -> Option<u64> {
     static CAP: OnceLock<Option<u64>> = OnceLock::new();
     *CAP.get_or_init(|| {
-        let mb = std::env::var("VICTORY_VRAM_BUDGET_MB").ok()?.trim().parse::<u64>().ok()?;
-        let mb = mb.max(2048);
+        let mb = crate::config::get().memory.vram_budget_mb?;
         tracing::info!(mb, "the card's memory: no more than this is taken as the budget (VICTORY_VRAM_BUDGET_MB)");
         Some(mb << 20)
     })
@@ -1028,7 +1025,8 @@ fn create() -> windows::core::Result<Host> {
     // SAFETY: plain D3D12 object creation with valid descriptions.
     unsafe {
         // The debug layer only in builds with diagnostics.
-        let debug = cfg!(feature = "diagnostics") && crate::switch::on("VICTORY_D3D12_DEBUG");
+        let cfg = crate::config::get();
+        let debug = cfg.diag.d3d12_debug;
         if debug {
             let mut layer: Option<ID3D12Debug> = None;
             match D3D12GetDebugInterface(&mut layer) {
@@ -1039,7 +1037,7 @@ fn create() -> windows::core::Result<Host> {
             // descriptor heap indices and the like become messages naming
             // the command instead of page faults. Without state tracking
             // (directly indexed textures are not transitioned).
-            if crate::switch::on("VICTORY_D3D12_GBV")
+            if cfg.diag.d3d12_gbv
                 && let Some(l) = &layer
             {
                 if let Ok(d1) = l.cast::<ID3D12Debug1>() {
@@ -1080,7 +1078,7 @@ fn create() -> windows::core::Result<Host> {
         // Diagnostics: the software adapter, on which a shader's wild access
         // is an access violation in this process (a crash report with the
         // address and instruction) instead of a GPU fault and driver reset.
-        if cfg!(feature = "diagnostics") && crate::switch::on("VICTORY_D3D12_WARP") {
+        if cfg.diag.d3d12_warp {
             let adapter = warp_adapter()?;
             D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_12_0, &mut device)?;
             software = true;
@@ -1537,8 +1535,7 @@ impl Drop for HostList {
 const PRELUDES_KEPT: usize = 256;
 
 fn prelude_pool() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PRELUDE_POOL").is_none_or(|v| v != "0"))
+    crate::config::get().submit.prelude_pool
 }
 
 /// Preludes alive (held by a list or kept), for the memory line.
@@ -1549,8 +1546,7 @@ pub(crate) static PRELUDES_ALIVE: std::sync::atomic::AtomicU64 = std::sync::atom
 /// `VICTORY_FRESH_OPEN=0`: closed at once and reset again, as before). What
 /// runs on the card is the same: those lists are empty either way.
 fn fresh_open() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_FRESH_OPEN").is_none_or(|v| v != "0"))
+    crate::config::get().submit.fresh_open
 }
 
 /// Since the last frame line: host lists left open ([`fresh_open`]), the
@@ -2682,8 +2678,7 @@ void main(uint3 id : SV_GroupID, uint thread : SV_GroupIndex) {
 /// through [`CARD_COMPARE_BATCH`] (`VICTORY_CARD_BATCH=0`: off, per-span
 /// `card_pass` as before).
 fn card_batch() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_BATCH").is_none_or(|v| v != "0"))
+    crate::config::get().submit.card_batch
 }
 
 /// Dispatches `count` pre-written `[piece, out_at_bytes]` entries starting at
@@ -2730,8 +2725,7 @@ unsafe fn card_batch_pass(
 /// a piece hashed when it need not be, or not hashed when it should, costs
 /// a fetch that finds nothing and loses no shader write.
 fn rehash_runs() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_REHASH_RUNS").is_some_and(|v| v == "1"))
+    crate::config::get().submit.rehash_runs
 }
 
 /// Since the last frame-rate line, of our own passes over copies in the
@@ -2749,8 +2743,7 @@ static CARD_PASSES: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atom
 /// so eight threads take an eighth of them each. (Not with [`relay`], whose
 /// landings do not come here: `crate::land` has threads of its own.)
 fn wide_merge() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_MERGE").is_some_and(|v| v == "1"))
+    crate::config::get().submit.wide_merge
 }
 
 /// One declared range of a copy in the card's memory, in a submission.
@@ -3150,11 +3143,7 @@ pub(crate) fn relay() -> bool {
 /// [`late_most`] lists in the air it waits until there are fewer. At `1`
 /// both wait for everything.
 fn relay_exact() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    // Stage 2 unless `VICTORY_RELAY=1` asks for the first one (the default
-    // since the walls of the first room were found drawn in every run with
-    // this set and in fewer than half without it).
-    *ON.get_or_init(|| relay() && std::env::var_os("VICTORY_RELAY").is_none_or(|v| v == "2"))
+    relay() && crate::config::get().submit.relay_stage == 2
 }
 
 /// Whether the pieces the relay fetches from the card's memory come over the
@@ -3174,8 +3163,7 @@ fn relay_exact() -> bool {
 /// the title's, newer than what the flights wrote. A later flight's bytes
 /// may be in what is fetched, as before.
 fn relay_copy() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_RELAY_COPY").is_some_and(|v| v == "1"))
+    crate::config::get().submit.relay_copy
 }
 
 /// Told when something joins [`LINE`], for the thread that lands flights
@@ -3278,10 +3266,7 @@ mod relay_tests {
 /// memory and scratch chunks are held until then, and a frame's lists held
 /// all at once ran the slots out before (run 45).
 fn late_most() -> usize {
-    static MOST: OnceLock<usize> = OnceLock::new();
-    *MOST.get_or_init(|| {
-        std::env::var("VICTORY_LATE_WAIT_LISTS").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(256).max(1)
-    })
+    crate::config::get().submit.late_wait_lists
 }
 
 /// Whether a submission with bottom-of-pipe writes may fly
@@ -3289,8 +3274,7 @@ fn late_most() -> usize {
 /// the title is told at once, as before; for telling a title that polls
 /// such a value from one that does not).
 fn late_writes() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_LATE_WAIT_WRITES").is_none_or(|v| v != "0"))
+    crate::config::get().submit.late_wait_writes
 }
 
 /// Per host copy, the ranges a submission's shaders may write, as declared
@@ -3351,7 +3335,7 @@ struct Sent {
 ///   sender, or the later one by the line's thread once every published
 ///   one was sent ([`wait_sent`]).
 pub(crate) fn off_line() -> bool {
-    crate::asked_for!("VICTORY_OFF_LINE") && split_send()
+    crate::config::effective(crate::config::get().submit.off_line, "VICTORY_OFF_LINE") && split_send()
 }
 
 /// Whether a submission's preparing and its sending are done by two threads
@@ -3424,7 +3408,7 @@ fn split_send() -> bool {
     // The copy queue is asked for last: only a run with the switch on makes
     // it here, before the first submission is published, and the answer
     // stays (the thread that lands flights takes the same one).
-    crate::asked_for!("VICTORY_SUBMIT_SPLIT")
+    crate::config::effective(crate::config::get().submit.split, "VICTORY_SUBMIT_SPLIT")
         && relay_exact()
         && relay_copy()
         && send::own()
@@ -9564,37 +9548,7 @@ fn split_line(frames: f64) {
 /// The write-watch journal and the guards are behind their own locks, as
 /// they are for the title's threads.
 fn wide_refresh() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        wide_refresh_enabled(
-            std::env::var("VICTORY_WIDE_REFRESH").ok().as_deref(),
-            std::thread::available_parallelism().ok().map(|n| n.get()),
-        )
-    })
-}
-
-fn wide_refresh_enabled(setting: Option<&str>, logical_cpus: Option<usize>) -> bool {
-    match setting {
-        Some("1") => true,
-        Some("0") => false,
-        _ => logical_cpus.is_some_and(|n| n >= 4),
-    }
-}
-
-#[cfg(test)]
-mod wide_refresh_tests {
-    use super::wide_refresh_enabled;
-
-    #[test]
-    fn parallel_refresh_is_default_on_multicore_and_can_be_overridden() {
-        assert!(wide_refresh_enabled(None, Some(4)));
-        assert!(wide_refresh_enabled(None, Some(16)));
-        assert!(!wide_refresh_enabled(None, Some(2)));
-        assert!(!wide_refresh_enabled(None, None));
-        assert!(wide_refresh_enabled(Some("1"), Some(1)));
-        assert!(!wide_refresh_enabled(Some("0"), Some(16)));
-        assert!(wide_refresh_enabled(Some("auto"), Some(4)));
-    }
+    crate::config::get().submit.wide_refresh
 }
 
 /// A submission's refreshes not done yet, merged per buffer copy into the
@@ -9655,8 +9609,7 @@ thread_local! {
 /// 580 copies a frame, one after the other on the submitting thread, 3.4 to
 /// 6.5 ms (session play-1125-0203).
 fn ahead_of_writes() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_REFRESH_AHEAD").is_none_or(|v| v != "0") && wide_refresh() && crate::watch::light())
+    crate::config::get().submit.refresh_ahead
 }
 
 /// Whether everything a submission refreshes is brought up to date in one go,
@@ -9674,8 +9627,7 @@ fn ahead_of_writes() -> bool {
 /// title memory, and behind such a step everything is asked for again, as it
 /// was.
 fn refresh_front() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    ahead_of_writes() && (joins_asked().0 > 1 || *ON.get_or_init(|| crate::switch::on("VICTORY_REFRESH_FRONT")))
+    ahead_of_writes() && (joins_asked().0 > 1 || crate::config::get().submit.refresh_front)
 }
 
 /// Per copy what is refreshed in front of a submission's steps, as
@@ -9839,8 +9791,7 @@ mod written_spans_tests {
 /// next step that writes title memory or runs code of ours, and before the
 /// submission goes on from its steps.
 fn wide_fills() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_FILLS").is_none_or(|v| v != "0") && wide_refresh())
+    crate::config::get().submit.wide_fills
 }
 
 /// Whether a submission's textures are brought up to date on several
@@ -9857,8 +9808,7 @@ fn wide_fills() -> bool {
 /// an earlier list of the submission asked for, not behind it. The texture
 /// is then uploaded by a later list too, once more than needed.
 fn wide_textures() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_TEXTURES").is_none_or(|v| v != "0") && wide_refresh())
+    crate::config::get().submit.wide_textures
 }
 
 impl Batch {
@@ -10602,8 +10552,7 @@ unsafe extern "system" {
 /// cost 1.2-1.9 s a frame for 430-800 pieces, 2 ms each whatever their size
 /// (run 24). On by default; `VICTORY_DIRECT_WRITES=0` writes as before.
 fn direct_writes() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_DIRECT_WRITES").is_none_or(|v| v != "0"))
+    crate::config::get().submit.direct_writes
 }
 
 /// Copies host memory into title memory after a submission (what shaders
@@ -10874,7 +10823,7 @@ struct Presenter {
 /// a focused window's present (independent flip) waits for the refresh. Port of
 /// VIctory-NVIDIA 8fc22547 (author trustno1-coder): about 2 fps more there.
 fn tearing(factory: &IDXGIFactory2) -> bool {
-    if std::env::var("VICTORY_TEARING").is_ok_and(|v| v.trim() == "0") {
+    if !crate::config::get().diag.tearing {
         return false;
     }
     let Ok(factory) = factory.cast::<IDXGIFactory5>() else {
@@ -11063,7 +11012,7 @@ impl Meter {
                      MB by swizzle mode: {}",
                     cpu_us / 1e3,
                     cpu_bytes / 1e6,
-                    std::env::var("VICTORY_GPU_DETILE").unwrap_or_else(|_| "0".into()),
+                    crate::config::get().texture.gpu_detile_raw,
                     card_bytes / 1e6,
                     card_us / 1e3,
                     modes.join(", ")

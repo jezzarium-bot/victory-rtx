@@ -38,12 +38,7 @@ const BATCH: (u64, usize) = (16 << 20, 64);
 
 /// Whether it is on (`VICTORY_UPLOAD_AHEAD`; off).
 pub(crate) fn on() -> bool {
-    #[cfg(feature = "diagnostics")]
-    if let Some(on) = crate::ab::pick("VICTORY_UPLOAD_AHEAD") {
-        return on;
-    }
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_UPLOAD_AHEAD").is_some_and(|v| v != "0"))
+    crate::config::effective(crate::config::get().texture.upload_ahead, "VICTORY_UPLOAD_AHEAD")
 }
 
 /// An upload on its way.

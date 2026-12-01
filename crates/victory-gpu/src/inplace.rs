@@ -58,8 +58,7 @@ const MEM_WRITE_WATCH: u32 = 0x20_0000;
 /// 2 also opens one part of the title's own memory for a moment at the
 /// first census.
 pub(crate) fn probe_level() -> u8 {
-    static LEVEL: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *LEVEL.get_or_init(|| std::env::var("VICTORY_INPLACE_PROBE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+    crate::config::get().memory.inplace_probe
 }
 
 /// `VICTORY_INPLACE`: 0 (unset) off. 1: a window of title memory outside
@@ -85,16 +84,14 @@ pub(crate) fn probe_level() -> u8 {
 /// kind was seen; [`title_memory_freeing`] is there for the runtime to
 /// call before such a call once it takes them over.
 pub(crate) fn level() -> u8 {
-    static LEVEL: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    *LEVEL.get_or_init(|| std::env::var("VICTORY_INPLACE").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(0))
+    crate::config::get().memory.inplace_level
 }
 
 /// The most title memory in place at once, in bytes
 /// (`VICTORY_INPLACE_MB`, 4096): opening locks the pages into the PC's
 /// memory, also those the title never touched.
 fn most() -> u64 {
-    static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *MOST.get_or_init(|| std::env::var("VICTORY_INPLACE_MB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(4096) << 20)
+    crate::config::get().memory.inplace_mb.unwrap_or(4096) << 20
 }
 
 /// In place now: windows and their bytes, title buffers and their bytes;

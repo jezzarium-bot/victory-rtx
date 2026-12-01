@@ -31,8 +31,7 @@ use super::*;
 /// piece is caught (the frame-rate line says so) and what the hashes cost
 /// (3-4 ms for 96 MB beside the merge, spread over the threads that land).
 pub(super) fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_FETCH_CHECK").is_some_and(|v| v == "1"))
+    crate::config::get().diag.fetch_check
 }
 
 /// A piece: its copy's number, and the piece.

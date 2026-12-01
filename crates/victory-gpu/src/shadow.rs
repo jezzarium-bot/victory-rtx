@@ -176,8 +176,7 @@ struct Card {
 /// shaders, as before, and goes back to the title the next time a declared
 /// range holds its piece (before: never).
 pub(crate) fn cards() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_BUFFERS").is_none_or(|v| v != "0"))
+    crate::config::get().memory.card_buffers
 }
 
 /// Default `(min_mb, max_mb)` for [`card_limits`] chosen from the adapter's
@@ -239,21 +238,19 @@ fn resolve_card_limits(
 fn card_limits() -> (u64, u64) {
     static LIMITS: std::sync::OnceLock<(u64, u64)> = std::sync::OnceLock::new();
     *LIMITS.get_or_init(|| {
-        let env_mb = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let cfg = &crate::config::get().memory;
         let vram_budget = crate::host::host().and_then(|h| h.video_memory()).map(|[budget, ..]| budget);
         let (mut min_bytes, max_bytes) = resolve_card_limits(
             vram_budget,
-            env_mb("VICTORY_CARD_BUFFERS_MIN_MB"),
-            env_mb("VICTORY_CARD_BUFFERS_MB"),
+            cfg.card_buffers_min_mb,
+            cfg.card_buffers_max_mb,
         );
         // `VICTORY_CARD_BUFFERS_MIN_KB` (after fxceless c36971b2) says the
         // least size in KiB, so that it can go under 1 MiB: 64 is every title
         // buffer. Copies under 1 MiB are nearly all there are and few bytes;
         // in the PC's memory every load, store and atomic a shader does on
         // them crosses the bus.
-        if let Some(kib) = std::env::var("VICTORY_CARD_BUFFERS_MIN_KB").ok().and_then(|v| v.trim().parse::<u64>().ok())
-            && kib > 0
-        {
+        if let Some(kib) = cfg.card_buffers_min_kib {
             min_bytes = kib << 10;
         }
         if card_all() {
@@ -302,8 +299,7 @@ static CARD_BYTES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
 /// a copy is made up to 97 hundredths of the budget (its room was kept),
 /// and the room of a copy turned down is given up ([`CARD_REFUSED`]).
 fn card_room_kept_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_ROOM_FOR_BUFFERS").is_none_or(|v| v != "0"))
+    crate::config::get().memory.card_room_for_buffers
 }
 
 /// Title buffers big enough for a copy in the card's memory that were
@@ -416,8 +412,7 @@ fn card_for(size: u64) -> Option<ID3D12Resource> {
 /// (`crate::host::send` has the order of those right for copies with two
 /// sides), and so are the bytes put in beside shaders' writes.
 fn card_all() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_CARD_ALL").is_some_and(|v| v == "1"))
+    crate::config::get().memory.card_all
 }
 
 /// [`card_for`] in the card's own memory.
@@ -504,7 +499,7 @@ fn card_room_for(size: u64) -> Option<ID3D12Resource> {
 fn window_card_most() -> u64 {
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *MOST.get_or_init(|| {
-        let asked = std::env::var("VICTORY_CARD_WINDOWS_MB").ok().and_then(|v| v.trim().parse::<u64>().ok());
+        let asked = crate::config::get().memory.card_windows_mb;
         let budget = || crate::host::host().and_then(|h| h.video_memory()).map(|[budget, ..]| budget);
         let mb = asked.unwrap_or_else(|| default_window_card_mb(budget()));
         tracing::info!(window_card_mb = mb, asked = asked.is_some(), "card room for windows");
@@ -1252,13 +1247,7 @@ mod card_tests {
 ///   ([`card_dirty`]), so that a merge can tell the title's bytes the card
 ///   had not received from bytes the card wrote.
 pub(crate) fn relay() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    // On by default (stage 2, `crate::host::relay_exact`); `VICTORY_RELAY=0`
-    // turns it off, `=1` asks for the first stage.
-    // The crate's own tests run without it unless they ask: several of
-    // them look at title memory right after a submission, which the
-    // relay's landing thread may still be writing.
-    *ON.get_or_init(|| std::env::var("VICTORY_RELAY").map_or(!cfg!(test), |v| v == "1" || v == "2") && !keeps())
+    crate::config::get().submit.relay_stage > 0 && !keeps()
 }
 
 /// The submission being prepared (its number among those started): what
@@ -1678,8 +1667,7 @@ fn pooled(n: usize) -> Vec<u8> {
 /// opening (profile cpu-1: `NtAllocateVirtualMemory` under
 /// [`Shadow::writing`]), and the page faults of filling it.
 fn snapshots_kept() -> usize {
-    static MOST: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *MOST.get_or_init(|| std::env::var("VICTORY_SNAPSHOT_POOL").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(1024))
+    crate::config::get().memory.snapshot_pool
 }
 
 /// Returns a snapshot buffer to the pool: at most [`snapshots_kept`] kept,
@@ -1843,9 +1831,7 @@ unsafe fn copy_wide(src: *const u8, dst: *mut u8, len: usize) {
 /// own copies write title memory and not the copy, and the card runs the
 /// lists only afterwards).
 pub(crate) fn wide_back() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    // On by default; `VICTORY_WIDE_BACK=0` turns it off.
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WIDE_BACK").is_none_or(|v| v != "0"))
+    crate::config::get().submit.wide_back
 }
 
 type Job = Box<dyn FnOnce() + Send>;
@@ -1972,7 +1958,7 @@ fn wide_threads() -> usize {
     // thread's time (RTX 4070, Ryzen 5 5600X, 2026-11-30).
     static THREADS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *THREADS.get_or_init(|| {
-        let asked = std::env::var("VICTORY_WIDE_THREADS").ok().and_then(|v| v.trim().parse::<usize>().ok()).map(|n| n.clamp(1, 32));
+        let asked = crate::config::get().submit.wide_threads;
         if let Some(n) = asked {
             tracing::info!(n, "threads kept for refreshes on several threads (VICTORY_WIDE_THREADS)");
         }
@@ -2736,8 +2722,7 @@ fn is_write_combined(start: u64, len: u64) -> bool {
 /// - Another host copy of the same bytes (a texture placed there) does not
 ///   see what shaders wrote through title memory.
 fn wc_no_back() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WC_NO_BACK").is_some_and(|v| v == "1"))
+    crate::config::get().memory.wc_no_back
 }
 
 /// The smallest copy whose shader writes [`wc_no_back`] leaves on the card,
@@ -2746,10 +2731,7 @@ fn wc_no_back() -> bool {
 /// 2026-11-26: small results the title reads back, such as exposure, came
 /// back stale) while most of the saving is in a few ranges of hundreds of MB.
 fn wc_no_back_min() -> u64 {
-    static MIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *MIN.get_or_init(|| {
-        std::env::var("VICTORY_WC_NO_BACK_MIN_KB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0) * 1024
-    })
+    crate::config::get().memory.wc_no_back_min_bytes
 }
 
 /// Bytes shaders were declared to write in write-combined copies and that
@@ -2776,8 +2758,7 @@ pub(crate) static WC_LEFT: AtomicU64 = AtomicU64::new(0);
 /// Copies already made, or turned down for room, keep their two sides or
 /// stay in the PC's memory.
 fn wc_bar() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_WC_BAR").is_some_and(|v| v == "1"))
+    crate::config::get().memory.wc_bar
 }
 
 /// The fewest bytes of a title buffer that [`wc_bar`] maps on the card
@@ -2793,8 +2774,7 @@ fn wc_bar() -> bool {
 /// order of fences (title fences are set only once the host's work before
 /// them has landed: `crate::host::late_signal`).
 fn wc_bar_min() -> u64 {
-    static MIN: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
-    *MIN.get_or_init(|| std::env::var("VICTORY_WC_BAR_MIN_KB").ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0) << 10)
+    crate::config::get().memory.wc_bar_min_bytes
 }
 
 /// A buffer of `size` bytes in card memory the CPU maps, for [`wc_bar`],
@@ -2876,8 +2856,7 @@ pub(crate) fn send_stats() -> [u64; 4] {
 /// ([`put_changed`]; on by default, `VICTORY_EXACT_BACK=0` writes the whole
 /// stretch from the first changed byte to the last, as before).
 pub(crate) fn exact_back() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_EXACT_BACK").is_none_or(|v| v != "0"))
+    crate::config::get().memory.exact_back
 }
 
 /// Since the last frame-rate line: pieces put back by [`put_changed`], the
@@ -4752,8 +4731,7 @@ impl Shadow {
     /// the copy and the address. One that differs once is a write of the
     /// title's that arrived between the refresh and the look.
     fn refresh_check(&self, from: usize, to: usize) {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var_os("VICTORY_REFRESH_CHECK").is_some_and(|v| v == "1")) {
+        if !crate::config::get().diag.refresh_check {
             return;
         }
         const SAMPLE: usize = 256;
@@ -5259,9 +5237,8 @@ impl Shadow {
     /// give nothing back but those (after fxceless c36971b2).
     /// `VICTORY_CARD_HASH_LEN=0`: the whole buffer.
     pub(crate) fn card_hash_size(&self) -> u64 {
-        static OWN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let size = self.card.as_ref().map_or(self.len, |c| c.size);
-        if *OWN.get_or_init(|| std::env::var_os("VICTORY_CARD_HASH_LEN").is_none_or(|v| v != "0")) {
+        if crate::config::get().memory.card_hash_len {
             self.len.next_multiple_of(16).min(size)
         } else {
             size
@@ -6248,8 +6225,7 @@ pub(crate) fn by_address(start: u64, len: u64) -> Option<Arc<Shadow>> {
     static MOST: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     static USED: AtomicU64 = AtomicU64::new(0);
     let most = *MOST.get_or_init(|| {
-        let mb = std::env::var("VICTORY_MEMORY_CARD_MB").ok().and_then(|v| v.trim().parse::<u64>().ok());
-        mb.unwrap_or(4096) << 20
+        crate::config::get().memory.memory_card_mb.unwrap_or(4096) << 20
     });
     let room = host.video_memory().is_none_or(|[budget, used, ..]| used + len < budget / 100 * 97);
     let (staging, data) = host.shared_buffer(len)?;
@@ -6441,10 +6417,7 @@ fn exact_pool_limit_from(limited_ram: bool, override_mb: Option<u64>) -> u64 {
 fn exact_pool_limit() -> u64 {
     static LIMIT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *LIMIT.get_or_init(|| {
-        let asked = std::env::var("VICTORY_EXACT_POOL_MB")
-            .ok()
-            .and_then(|v| v.trim().parse::<u64>().ok());
-        exact_pool_limit_from(crate::residency::limited_host_ram(), asked)
+        exact_pool_limit_from(crate::residency::limited_host_ram(), crate::config::get().memory.exact_pool_mb)
     })
 }
 

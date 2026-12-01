@@ -22,6 +22,7 @@ mod ambient;
 mod capture;
 #[cfg(windows)]
 mod compose;
+pub(crate) mod config;
 pub mod console;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod copystat;

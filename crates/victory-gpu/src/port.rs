@@ -73,9 +73,7 @@ const MOST: u64 = 512 << 20;
 /// memory that is one stretch of a section, used in place); unset or
 /// anything else: off, everything as before.
 pub(crate) fn on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    // Read once, here: the switch of renderer port #1.
-    *ON.get_or_init(|| std::env::var("VICTORY_PORT_CONSTANTS").is_ok_and(|v| v.trim() == "1"))
+    crate::config::get().memory.port_constants
 }
 
 /// A stretch of title memory opened as a heap through a view of ours.

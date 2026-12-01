@@ -50,8 +50,7 @@ const WHOLE: u16 = u16::MAX;
 /// much sent up and hashed again on the card (session play-1125-0203, run
 /// cpu-2). What is checked is as before, a page.
 fn parts_on() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PAGE_PARTS").is_none_or(|v| v != "0"))
+    crate::config::get().dirty.page_parts
 }
 
 impl Journal {
@@ -329,8 +328,7 @@ impl Drop for Asking {
 /// refreshes on the helpers ask too. Neither asks about the submission's
 /// pages more often than before: only about others, at the same time.
 fn hold_pages() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_ASK_HOLD_ALL").is_none_or(|v| v != "1"))
+    crate::config::get().dirty.ask_hold_all
 }
 
 /// Page ranges held in [`ASKING`] together until dropped: all of them or
@@ -692,11 +690,7 @@ pub(crate) fn ask_ahead_done() {
 /// writes into title memory while preparing are told to the journal
 /// ([`wrote`]) or end the asking ([`ask_once_end`]).
 pub(crate) fn once() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    // On by default since run 81 (with card buffers: 375-450 ms a frame
-    // against 573-647, the picture unchanged over four minutes);
-    // `VICTORY_ASK_ONCE=0` asks per range, as before.
-    *ON.get_or_init(|| std::env::var_os("VICTORY_ASK_ONCE").is_none_or(|v| v != "0"))
+    crate::config::get().dirty.ask_once
 }
 
 /// With [`once`]: asks about `ranges` (everything a submission's lists
@@ -732,8 +726,7 @@ pub(crate) fn ask_once(ranges: &[(usize, usize)]) {
 /// steps done on the card, which is made after the asking was begun, are
 /// asked there.
 pub(crate) fn first() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| once() && std::env::var_os("VICTORY_ASK_FIRST").is_some_and(|v| v == "1"))
+    crate::config::get().submit.ask_first
 }
 
 /// A submission's one asking, begun by [`ask_first`]: whether it is made.
@@ -1176,8 +1169,7 @@ const BLOCK: usize = PAGE;
 /// asking under the guards' one lock and behind [`ASKING`]'s: 94 ms a frame
 /// of all threads' time (run record-1), most of it waiting.
 pub(crate) fn light() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_LIGHT_REFRESH").is_none_or(|v| v != "0"))
+    crate::config::get().dirty.light_refresh
 }
 
 /// A bit per block of the address space, in pieces made when first needed
@@ -1394,8 +1386,7 @@ static OPEN_DONE: Bits = Bits::new();
 /// writable before the write is made again (`VICTORY_FAULT_ASK=1`: as
 /// before; off by default: [`OPEN_DONE`] and [`again`]).
 fn fault_asks() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_FAULT_ASK").is_some_and(|v| v == "1"))
+    crate::config::get().dirty.fault_ask
 }
 
 thread_local! {
@@ -1721,8 +1712,7 @@ fn publish(pages: &[usize]) {
 /// a question to Windows for each of its holes, under the guards' lock, and
 /// 111 ms a frame of all threads' time went into waiting for that lock.
 fn known_holes() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_KNOWN_HOLES").is_none_or(|v| v != "0") && light())
+    crate::config::get().dirty.known_holes
 }
 
 /// Whether `block` lies in a placeholder: a reservation in which pages come
@@ -2369,9 +2359,8 @@ fn guard(start: usize, end: usize) -> Option<Vec<usize>> {
     // pages: 0.6 ms for the title's 174 MB heap, 16 times a frame, and most
     // of the 68 ms a frame of "guards" (run 58).
     // `VICTORY_GUARD_ASK=1` asks every time, as before.
-    static ASK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let (first, last) = (start / BLOCK, end.div_ceil(BLOCK));
-    let known = !*ASK.get_or_init(|| std::env::var_os("VICTORY_GUARD_ASK").is_some_and(|v| v == "1"))
+    let known = !crate::config::get().dirty.guard_ask
         && (PROTECTED.any(first, first + 1) || {
             let g = guards_timed();
             g.protected.contains(first) || g.absent.contains(first)
@@ -2497,8 +2486,7 @@ fn guard_locked(
 /// one asking ([`guard_ahead`]; `VICTORY_GUARD_BATCH=0`: each refresh guards its own range, as
 /// before).
 fn guard_batch() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_GUARD_BATCH").is_none_or(|v| v != "0"))
+    crate::config::get().submit.guard_batch
 }
 
 /// For the ranges `(start, end)` a submission refreshes of copies of view memory: what [`writes`]
@@ -2518,8 +2506,7 @@ fn guard_batch() -> bool {
 /// Nothing is seen later than before: each range is guarded as [`guard`] guards it, with the range
 /// held ([`Askings`]) until its pages are noted and published, as [`writes`] holds it.
 pub(crate) fn guard_ahead(ranges: &[(usize, usize)]) {
-    static ASK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !guard_batch() || !light() || *ASK.get_or_init(|| std::env::var_os("VICTORY_GUARD_ASK").is_some_and(|v| v == "1")) {
+    if !guard_batch() || !light() || crate::config::get().dirty.guard_ask {
         return;
     }
     let mut pieces: Vec<(usize, usize)> = ranges
@@ -2587,8 +2574,7 @@ fn is_view(start: usize, end: usize) -> bool {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_MAPPED, MEMORY_BASIC_INFORMATION, VirtualQuery,
     };
-    static HOLES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let holes = *HOLES.get_or_init(|| std::env::var_os("VICTORY_GUARD_HOLES").is_none_or(|v| v != "0"));
+    let holes = crate::config::get().dirty.guard_holes;
     let mut at = start;
     loop {
         // SAFETY: plain data filled in by the query.
@@ -2634,8 +2620,7 @@ pub(crate) const MANY_VIEWS: usize = 64;
 /// Whether all the views of a guarded page are guarded together
 /// (`VICTORY_VIEW_GUARD`).
 fn view_guard() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_VIEW_GUARD").is_none_or(|v| v != "0"))
+    crate::config::get().dirty.view_guard
 }
 
 /// Diagnostics: blocks guarded together with their other views, blocks

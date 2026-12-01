@@ -75,12 +75,7 @@ use crate::shadow::Shadow;
 /// The landing tells the guards (`crate::watch::landing`), so a texture
 /// made from older bytes is made again. This is why stage 2 is its own.
 pub(super) fn stage() -> u32 {
-    static STAGE: OnceLock<u32> = OnceLock::new();
-    *STAGE.get_or_init(|| match std::env::var("VICTORY_CARD_STEPS").ok().as_deref() {
-        Some("1") => 1,
-        Some("2") => 2,
-        _ => 0,
-    })
+    crate::config::get().submit.card_steps
 }
 
 /// Whether a copy at its place in a list ([`place`]) is only in the way of
@@ -230,10 +225,7 @@ const MOST: usize = 16384;
 /// step reads them), and the refresh of the host copy covers them already
 /// (it runs from the first range read to the last).
 fn join_gap() -> usize {
-    static GAP: OnceLock<usize> = OnceLock::new();
-    *GAP.get_or_init(|| {
-        std::env::var("VICTORY_CARD_STEPS_JOIN").ok().and_then(|v| v.trim().parse().ok()).unwrap_or(4096)
-    })
+    crate::config::get().submit.card_steps_join
 }
 
 /// A range of a host copy that steps read, and where it goes in the buffer

@@ -36,16 +36,10 @@ use windows::Win32::Graphics::Direct3D12::*;
 /// twenty without, in turn, each change said in the log. Asked when a
 /// texture's staging is made: a texture keeps the way it was made with.
 pub(crate) fn on() -> bool {
-    /// 0 off, 1 on, 2 in turn.
-    static MODE: OnceLock<u8> = OnceLock::new();
-    match *MODE.get_or_init(|| match std::env::var("VICTORY_GPU_DETILE").as_deref() {
-        Ok("1") => 1,
-        Ok("alt") => 2,
-        _ => 0,
-    }) {
-        0 => false,
-        1 => true,
-        _ => {
+    match crate::config::get().texture.gpu_detile {
+        crate::config::DetileMode::Off => false,
+        crate::config::DetileMode::On => true,
+        crate::config::DetileMode::Alternate => {
             static EPOCH: OnceLock<std::time::Instant> = OnceLock::new();
             let on = (EPOCH.get_or_init(std::time::Instant::now).elapsed().as_secs() / 20) % 2 == 1;
             static LAST: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);

@@ -751,15 +751,10 @@ thread_local! {
 /// (`VICTORY_ASYNC_SUBMIT=1`; needs flights with the present sent ahead, as
 /// the relay has them, and lists cut at their waits).
 pub(super) fn on() -> bool {
-    // Diagnostics: on and off while the title runs (`crate::ab`).
-    #[cfg(feature = "diagnostics")]
-    if let Some(on) = crate::ab::pick("VICTORY_ASYNC_SUBMIT") {
-        return on && started();
-    }
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        (std::env::var_os("VICTORY_ASYNC_SUBMIT").is_some_and(|v| v == "1") || crate::list::thin::wanted()) && started()
-    })
+    crate::config::effective(
+        crate::config::get().submit.async_submit || crate::list::thin::wanted(),
+        "VICTORY_ASYNC_SUBMIT",
+    ) && started()
 }
 
 /// The line is about to be left for the way without it: everything in it is

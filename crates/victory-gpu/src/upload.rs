@@ -13,7 +13,7 @@
 //! address for good, so the same addresses must stay the same copy.
 //! `VICTORY_UPLOAD_LOW=0`: from the process heap, as before.
 
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 /// What blocks are cut on: a page of the directory of memory by address.
 const BLOCK: usize = 64 << 10;
@@ -38,8 +38,7 @@ enum Kind {
 }
 
 fn low() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_UPLOAD_LOW").is_none_or(|v| v != "0"))
+    crate::config::get().memory.upload_low
 }
 
 /// The first place of `n` free blocks side by side.

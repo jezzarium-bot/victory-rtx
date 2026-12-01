@@ -193,8 +193,7 @@ struct Last {
 /// samples were `fill_plane`, and the frame line had 19 ms and 25 MB of
 /// textures a frame.
 fn plane_same() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("VICTORY_PLANE_SAME").is_none_or(|v| v != "0"))
+    crate::config::get().texture.plane_same
 }
 
 /// Since the start: uploads of such planes recorded, uploads left out as the
@@ -1281,8 +1280,7 @@ fn fill_plane(
     // XMemMapPhysicalPages, 85 to 375 calls a frame while a scene streams in:
     // 19 waits and 4.9 ms a frame (timeline opt8 tl.70).
     // `VICTORY_PLANE_PIN=1`: always with the lock, as before.
-    static PIN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    if !*PIN.get_or_init(|| std::env::var_os("VICTORY_PLANE_PIN").is_some_and(|v| v == "1")) {
+    if !crate::config::get().texture.plane_pin {
         let read = if straight {
             crate::host::read_into(at as *const _, out)
         } else {
@@ -1684,10 +1682,7 @@ impl Staging {
         // stays mapped (see `crate::watch::title_memory_reading`; without
         // it a page went between the asking and the read in runs 71 and
         // 74).
-        static LOCKLESS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
-            std::env::var_os("VICTORY_REFRESH_LOCKLESS").is_some_and(|v| v == "1")
-        });
-        if *LOCKLESS {
+        if crate::config::get().texture.refresh_lockless {
             let epoch = crate::watch::changes();
             if epoch.is_multiple_of(2) && with_read(size, |bytes| {
                 if !crate::host::read_into(self.memory, bytes) || epoch != crate::watch::changes() {
