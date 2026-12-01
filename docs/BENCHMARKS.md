@@ -119,3 +119,17 @@ Runs launched against `game_scarlett_master.exe` (`--console series-s`, `--profi
 - Over `120 s` (vs `90 s` in Phase 3), execution progressed ~`43 s` deeper into active 3D cutscene rendering (`239` avg draws + `221` avg dispatches per frame vs `37 / 26` in Phase 3 — **6.5x higher per-frame GPU workload**), which accounts for lower overall mean FPS during heavy first-time 3D shader/PSO compilation (`44,697` initial warmup drops).
 - `Draw Dedup` improved `+5.4 pp` (`27.6%` vs `22.2%`) in dense 3D passes.
 - Peak VRAM reached `14,058 / 15,227 MiB` and free physical RAM dipped to `3,076 MiB` (crossing into `MemoryPressure::High`), where `VramBudget` + `trim_host_pools()` kept the process strictly within budget with zero OOMs or hangs for the entire `120 s` capture.
+
+---
+
+## Phase 5 — RTX 5070 Ti DXR `RayQuery` Hardware Ray Tracing Benchmark
+
+Measured via `cargo test -p victory-gpu -- rt:: --nocapture --test-threads=1` on **NVIDIA GeForce RTX 5070 Ti** (`D3D12_RAYTRACING_TIER_1_1`, SM 6.5 `TraceRayInline` compiled with Windows SDK `dxc.exe` and validated with `dxil.dll`):
+
+| Metric | Measured Value |
+| --- | --- |
+| Ray batch | `65,536` primary + stacked-hit rays (`27,309` hits) |
+| DXR GPU time (incl. fence + Tier 1 readback) | `2.00 ms` (`32.82 Mrays/s`) |
+| CPU BVH reference est. (`victory_shader::bvh`) | `210.45 ms` (`105.38x` speedup on RTX Tensor/RT cores) |
+| BLAS compaction (`MODE_COMPACT`) | `2,816 B -> 1,280 B` (`54.5%` VRAM reduction) |
+| Reference parity (`dxr_rayquery_matches_cpu_bvh_reference_on_rtx`) | Exact hit/miss, `|t_dxr - t_cpu| < 1e-4`, `|bary_dxr - bary_cpu| < 1e-4` |

@@ -54,4 +54,8 @@ Chronological engineering log for `d:\victory-rtx`.
   - Bounded `VICTORY_STAGING_POOL_MB` (`256 MiB` under `HYBRID_UMA`) + automatic `trim_host_pools()` across `SPARE`, `LIST_UPLOAD_POOL`, and `PRELUDES` in `sweep()` and every 64th `bury()`.
   - Extended `victory-hle` `dsp/convolve.rs` & `dsp.rs` to `512`-frame & `1024`-frame mono/planar-stereo convolution (`StreamConvolver::{Mono, Stereo}`) with pre-allocated FFT buffers (`victory-hle`: `187+1 passed`).
   - Post-Phase-4 120 s 3D capture (`phase4-3d-story`, `-AutoStory`) reached deeper into the opening Lucia prison-office 3D cutscene (`239 / 221` avg draws/dispatches vs `37 / 26` in Phase 3, `27.6%` draw dedup, `1,500` frames cleanly without OOM at `14,058 / 15,227 MiB` VRAM and `3,076 MiB` min free RAM).
-- Next: Phase 5 (RTX-native DXR `RayQuery` hardware ray tracing prototype & final workspace audit).
+- **Phase 5 RTX-Native Hardware Ray Tracing Prototype (`cb3c2a8`, `cc1a1aa`)**:
+  - `crates/victory-gpu/src/rt/bvh_extract.rs`: Cycle-guarded iterative Xbox RDNA2 BVH walker lifting 64-byte triangle/fp16-box and 128-byte fp32-box/instance nodes with canonical `[first, i, j]` vertex ordering matching `victory_shader::bvh`.
+  - `crates/victory-shader/src/emit/dxr.rs`: SM 6.5 `RayQuery` (`TraceRayInline`) compute shader compiled via Windows SDK `dxc.exe -T cs_6_5` and verified by `dxil.dll`.
+  - `crates/victory-gpu/src/rt/dxr.rs`: Opt-in `VICTORY_DXR_RT=1` DXR Tier 1.1 (`ID3D12Device5`) BLAS/TLAS manager with isolated Tier 1 compacted-size readbacks; RTX 5070 Ti hardware tests verified `1e-4` distance & barycentric parity against `victory_shader::bvh`, BLAS compaction (`2,816 -> 1,280 B`), and `32.82 Mrays/s` (incl. GPU readback, `105.38x` vs CPU reference).
+- **Status**: Phases 0–5 complete and synchronized on `origin/main`.

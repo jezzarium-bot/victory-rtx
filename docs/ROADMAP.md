@@ -47,9 +47,9 @@ Target hardware baseline: Intel Core i5-12600KF (6c/12t), ~27 GB RAM + 4 GB page
 - [x] Live 120 s 3D smoke test & visual/stability audit (`phase4-3d-story`)
 
 ## Phase 5 — RTX-Native Hardware Ray Tracing Prototype (DXR `RayQuery`)
-- [ ] `crates/victory-gpu/src/rt/bvh_extract.rs`: Extract triangles & instances from rehydrated Xbox 64-byte/128-byte BVH nodes
-- [ ] `crates/victory-gpu/src/rt/dxr.rs`: D3D12 DXR Tier 1.1 (`ID3D12Device5`) BLAS/TLAS builder & instance manager (`VICTORY_DXR_RT=1`)
-- [ ] `crates/victory-shader/src/emit/dxr.rs`: Lower ray-intersection tests to SM 6.5+ `RayQuery` (`TraceRayInline`)
-- [ ] Route BVH compacted-size readbacks through Tier 1 (`DirectL0`) to eliminate dynamic BVH overlap corruption
-- [ ] Automated RTX 5070 Ti GPU verification test comparing DXR `RayQuery` results against `crates/victory-shader/src/bvh.rs` reference
-- [ ] Final audit, clippy, full test suite, `xtask policy`, and documentation wrap-up
+- [x] `crates/victory-gpu/src/rt/bvh_extract.rs`: Extract triangles & instances from rehydrated Xbox 64-byte/128-byte BVH nodes (`cb3c2a8`)
+- [x] `crates/victory-gpu/src/rt/dxr.rs`: D3D12 DXR Tier 1.1 (`ID3D12Device5`) BLAS/TLAS builder & instance manager (`VICTORY_DXR_RT=1`) (`cc1a1aa`)
+- [x] `crates/victory-shader/src/emit/dxr.rs`: Lower ray-intersection tests to SM 6.5+ `RayQuery` (`TraceRayInline`) (`cb3c2a8`)
+- [x] Route BVH compacted-size readbacks through Tier 1 (`DirectL0` readback heap) to eliminate dynamic BVH overlap corruption (`cc1a1aa`)
+- [x] Automated RTX 5070 Ti GPU verification test comparing DXR `RayQuery` results against `crates/victory-shader/src/bvh.rs` reference (`cc1a1aa`)
+- [x] Final audit, clippy, full test suite, `xtask policy`, and documentation wrap-up

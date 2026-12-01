@@ -76,3 +76,6 @@ At fork point (`7281175`), four monolith files held ~33,370 lines and scattered 
   - Under `Elevated`/`High`/`Critical` pressure, `trim_host_pools()` scales down `SPARE` scratch staging chunks, `LIST_UPLOAD_POOL`, and `PRELUDES` outside locks while keeping hot pool return paths bounded.
 - **Phase 4 Stereo/512-Frame DSP Convolution (`victory-hle/src/modules/dsp/convolve.rs`)**:
   - Partitioned overlap-save `Convolver` generalized to `N=1024` (`512`-frame) and `N=2048` (`1024`-frame) with `OnceLock<Fft>` twiddle tables and zero-allocation per-block FFT scratch buffers; `StreamConvolver::{Mono, Stereo}` supports shared and dual-channel `TRAILER`-delimited stereo IRs.
+- **Phase 5 Hardware DXR `RayQuery` Prototype (`rt/bvh_extract.rs`, `rt/dxr.rs`, `victory-shader/src/emit/dxr.rs`)**:
+  - `bvh_extract.rs` lifts Xbox RDNA2 64-byte/128-byte BVH nodes into canonical vertex/index/instance buffers preserving `bvh.rs` barycentric vertex mapping (`[first, i, j]`).
+  - `dxr.rs` (`VICTORY_DXR_RT=1`) drives DXR Tier 1.1 (`ID3D12Device5`) BLAS/TLAS construction, Tier 1 (`READBACK`) compacted-size readback + `CopyRaytracingAccelerationStructure(..., MODE_COMPACT)`, and SM 6.5 `TraceRayInline` compute execution from `victory-shader/src/emit/dxr.rs`.
