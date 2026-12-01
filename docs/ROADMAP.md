@@ -41,10 +41,10 @@ Target hardware baseline: Intel Core i5-12600KF (6c/12t), ~27 GB RAM + 4 GB page
 - [x] Benchmark against Phase 0/2 baseline (`examples/cpu_bench.rs` + live `scripts/capture-run.ps1` + screenshot inspection)
 
 ## Phase 4 — NVIDIA VRAM Budget, Commit Reduction & Polish
-- [ ] Unified `VramBudget` coordinator integrated with Streamline DLSS / Frame Generation headroom
-- [ ] Host RAM / commit reduction (allocator/staging pool caps, skip duplicate CPU mirrors for Tier 1/2)
-- [ ] Extend `crates/victory-hle/src/modules/dsp/convolve.rs` to 512-frame & 2-channel stereo convolution + unit tests
-- [ ] Live smoke test & visual/stability audit
+- [x] Unified `VramBudget` coordinator integrated with Streamline DLSS / Frame Generation headroom (`b948f48`)
+- [x] Host RAM / commit reduction (`VICTORY_STAGING_POOL_MB`, pressure-scaled `SPARE` / `LIST_UPLOAD_POOL` / `PRELUDES` trimming in `sweep()` and every 64th `bury()`) (`44cf703`)
+- [x] Extend `crates/victory-hle/src/modules/dsp/convolve.rs` to 512-frame & 2-channel stereo convolution + unit tests (`c10d12d`)
+- [x] Live 120 s 3D smoke test & visual/stability audit (`phase4-3d-story`)
 
 ## Phase 5 — RTX-Native Hardware Ray Tracing Prototype (DXR `RayQuery`)
 - [ ] `crates/victory-gpu/src/rt/bvh_extract.rs`: Extract triangles & instances from rehydrated Xbox 64-byte/128-byte BVH nodes

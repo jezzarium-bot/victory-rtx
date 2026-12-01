@@ -112,3 +112,10 @@ Runs launched against `game_scarlett_master.exe` (`--console series-s`, `--profi
 | `phase3-hybrid` (45 s, `HYBRID_UMA=1`) | `1,380` (`42.37 s`) | `32.57` / `28.40` | `33.18` / `33.72` / `35.21` | `0` | `99.8%` / `26.9%` | `2,062 / 15,227` | `0.0 / 0.0 / 174.0` |
 | `phase3-hybrid-thin` (25 s, `+THIN=1`) | `690` (`23.7 s`) | `29.09` / `29.60` | `33.21` / `33.70` / `33.79` | `0` | `99.6%` / `26.6%` | `2,068 / 15,227` | `0.0 / 0.0 / 174.0` |
 | `phase3-3d-story` (90 s, `+THIN=1`, `-AutoStory`) | `1,440` (`77.28 s`) | `18.63` / `1.95` *(warmup)* | `33.26` / `34.00` / `514.04` | `11,069` *(3D PSO warmup)* | `8.6%` / `22.2%` | `11,523 / 15,227` (`min free RAM 4,756`) | `0.0 / 522.6 / 403.6` |
+| `phase4-3d-story` (120 s, `+THIN=1`, `-AutoStory`) | `1,500` (`120 s`) | `12.83` / `0.91` *(deep 3D)* | `33.30` / `195.72` / `1096.06` | `44,697` *(3D PSO warmup)* | `5.2%` / `27.6%` | `14,058 / 15,227` (`min free RAM 3,076`) | `0.0 / 523.2 / 423.4` |
+
+### Phase 4 Notes (`phase4-3d-story` vs `phase3-3d-story`)
+
+- Over `120 s` (vs `90 s` in Phase 3), execution progressed ~`43 s` deeper into active 3D cutscene rendering (`239` avg draws + `221` avg dispatches per frame vs `37 / 26` in Phase 3 — **6.5x higher per-frame GPU workload**), which accounts for lower overall mean FPS during heavy first-time 3D shader/PSO compilation (`44,697` initial warmup drops).
+- `Draw Dedup` improved `+5.4 pp` (`27.6%` vs `22.2%`) in dense 3D passes.
+- Peak VRAM reached `14,058 / 15,227 MiB` and free physical RAM dipped to `3,076 MiB` (crossing into `MemoryPressure::High`), where `VramBudget` + `trim_host_pools()` kept the process strictly within budget with zero OOMs or hangs for the entire `120 s` capture.
