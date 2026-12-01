@@ -13,14 +13,7 @@ mod parts_tests {
 
     #[test]
     fn the_parts_of_a_page_written_since_it_was_taken() {
-        let mut j = Journal {
-            written: BTreeMap::new(),
-            written_fast: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
-            parts: std::collections::HashMap::with_hasher(std::hash::BuildHasherDefault::new()),
-            ahead: Vec::new(),
-            ahead_asked: 0,
-            kept: false,
-        };
+        let mut j = PageShard::new();
         assert_eq!(j.parts_since(7, 0), WHOLE);
         assert_eq!(j.note(7, WHOLE, 3), 0);
         // Parts 0 and 5 at 4, part 5 again at 6: at 2 the whole page is due.
@@ -430,7 +423,7 @@ mod guard_tests {
         // SAFETY: committed pages of ours.
         unsafe { ((p + PAGE) as *mut u8).write_volatile(1) };
         ask_rest(&ranges);
-        let last = journal().written.get(&(p / PAGE + 1)).copied();
+        let last = written_at(p / PAGE + 1);
         ask_once_end();
         assert!(last.is_some_and(|last| last > copied), "{last:?} is not after {copied}");
         // SAFETY: our allocation.
@@ -455,11 +448,11 @@ mod guard_tests {
         // SAFETY: committed pages of ours.
         unsafe { ((p + PAGE) as *mut u8).write_volatile(1) };
         ask_first(vec![(p, p + 4 * PAGE)]).wait();
-        assert!(journal().written.contains_key(&(p / PAGE + 1)), "the first asking did not note the page written");
+        assert!(written_at(p / PAGE + 1).is_some(), "the first asking did not note the page written");
         // SAFETY: committed pages of ours.
         unsafe { ((q + 2 * PAGE) as *mut u8).write_volatile(1) };
         assert!(ask_more(&[(p, p + 4 * PAGE), (q, q + 4 * PAGE)]), "a range nobody held was not asked about");
-        assert!(journal().written.contains_key(&(q / PAGE + 2)), "the asking for more did not note the page written");
+        assert!(written_at(q / PAGE + 2).is_some(), "the asking for more did not note the page written");
         ask_once_end();
         // An empty asking is waited for like any other.
         ask_first(Vec::new()).wait();
@@ -2159,6 +2152,117 @@ mod ask_holds {
         assert!(done.load(SeqCst));
         // And all of them are let go.
         drop(Askings::hold(vec![(AT, AT + 20)]));
+    }
+}
+
+#[cfg(test)]
+mod sharded_journal_tests {
+    use super::*;
+
+    #[test]
+    fn sharded_journal_fast_path_skips_locks_on_clean_ranges() {
+        reset_journal_fast_path_stats();
+        // Isolated page range in piece 120 (~480 GiB), published directly without touching real RAM.
+        let base_page = 120 * Bits::WORDS * 64 + 10 * (1 << BUCKET_SHIFT);
+        for p in base_page..base_page + 4 {
+            PUBLISHED.set(p);
+        }
+        let t_taken = next_asking() + 10;
+        let copied = vec![t_taken; 4];
+        let (hits_before, misses_before) = journal_fast_path_stats();
+        let j = read_journal();
+        assert!(nothing_new_in(
+            &j,
+            base_page * PAGE,
+            (base_page + 4) * PAGE,
+            base_page,
+            &copied,
+            0
+        ));
+        let (hits_after, misses_after) = journal_fast_path_stats();
+        assert!(hits_after > hits_before, "expected lock-free bucket hit");
+        assert_eq!(misses_after, misses_before, "clean bucket should not fall back to shard lock");
+        PUBLISHED.clear_all(base_page, base_page + 4);
+    }
+
+    #[test]
+    fn sharded_journal_detects_write_after_taken_across_buckets() {
+        // Span two adjacent 4 MiB buckets in piece 121.
+        let boundary = 121 * Bits::WORDS * 64 + 12 * (1 << BUCKET_SHIFT);
+        let first = boundary - 2;
+        let last = boundary + 2;
+        for p in first..last {
+            PUBLISHED.set(p);
+        }
+
+        let t0 = next_asking();
+        note_pages([(first, WHOLE)], t0);
+        let t1 = next_asking();
+        let copied = vec![t1; 4];
+        {
+            let j = read_journal();
+            assert!(nothing_new_in(&j, first * PAGE, last * PAGE, first, &copied, 0));
+        }
+
+        // Write in the second bucket after `t1`.
+        let t2 = next_asking();
+        note_pages([(boundary + 1, WHOLE)], t2);
+        {
+            let j = read_journal();
+            assert!(
+                !nothing_new_in(&j, first * PAGE, last * PAGE, first, &copied, 0),
+                "write in second bucket after taken must invalidate clean check"
+            );
+        }
+
+        let mut found = Vec::new();
+        written_in_shards(first, last, &mut found);
+        assert_eq!(found, vec![(first, t0), (boundary + 1, t2)]);
+        PUBLISHED.clear_all(first, last);
+    }
+
+    #[test]
+    fn sharded_journal_concurrent_disjoint_buckets_no_missed_writes() {
+        // 8 threads: 4 writers in disjoint 4 MiB buckets + 4 concurrent readers.
+        let piece_base = 122 * Bits::WORDS * 64;
+        for w in 0..4usize {
+            let p0 = piece_base + w * (1 << BUCKET_SHIFT);
+            for p in p0..p0 + 8 {
+                PUBLISHED.set(p);
+            }
+        }
+
+        std::thread::scope(|s| {
+            for w in 0..4usize {
+                s.spawn(move || {
+                    let p0 = piece_base + w * (1 << BUCKET_SHIFT);
+                    for step in 0..50usize {
+                        let t = next_asking();
+                        note_pages([(p0 + (step % 8), WHOLE)], t);
+                    }
+                });
+            }
+            for r in 0..4usize {
+                s.spawn(move || {
+                    let p0 = piece_base + r * (1 << BUCKET_SHIFT);
+                    let mut out = Vec::new();
+                    for _ in 0..100 {
+                        written_in_shards(p0, p0 + 8, &mut out);
+                        assert!(out.windows(2).all(|w| w[0].0 < w[1].0));
+                        let j = read_journal();
+                        let copied = vec![1u64; 8];
+                        let _ = nothing_new_in(&j, p0 * PAGE, (p0 + 8) * PAGE, p0, &copied, 0);
+                    }
+                });
+            }
+        });
+
+        for w in 0..4usize {
+            let p0 = piece_base + w * (1 << BUCKET_SHIFT);
+            let mut out = Vec::new();
+            written_in_shards(p0, p0 + 8, &mut out);
+            assert_eq!(out.len(), 8, "all 8 pages in bucket {w} must remain recorded");
+        }
     }
 }
 

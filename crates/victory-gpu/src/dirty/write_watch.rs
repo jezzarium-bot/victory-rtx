@@ -221,7 +221,7 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
     pieces.sort_unstable();
     // The submission's one asking stands ([`ask_once`]): what it does not
     // hold is left to `writes`.
-    if journal().kept {
+    if ahead_read().kept {
         return;
     }
     // The runs asked about: pieces close together, with the pages between
@@ -250,13 +250,13 @@ pub(crate) fn ask_ahead(ranges: &[(usize, usize)]) {
     }
     note_hot(&written);
     merge_ahead(&mut asked);
-    let mut j = journal_mut();
-    j.ahead_asked = next_asking();
-    j.ahead = asked;
-    let now = j.ahead_asked;
-    for (page, parts) in written {
-        j.note(page, parts, now);
-    }
+    // Commit written pages into shards before exposing `ahead` so readers
+    // observing `ahead_contains` always see the corresponding page timestamps.
+    let now = next_asking();
+    note_pages(written, now);
+    let mut a = ahead_write();
+    a.ahead_asked = now;
+    a.ahead = asked;
 }
 
 /// Since the last frame line: the kernel askings that took a millisecond
@@ -400,9 +400,9 @@ pub(crate) fn ask_ahead_done() {
     if kept() {
         return;
     }
-    let mut j = journal_mut();
-    if !j.kept {
-        j.ahead.clear();
+    let mut a = ahead_write();
+    if !a.kept {
+        a.ahead.clear();
     }
 }
 
@@ -528,8 +528,8 @@ pub(crate) fn ask_more(ranges: &[(usize, usize)]) -> bool {
         return false;
     }
     let held = {
-        let j = journal();
-        j.kept.then(|| j.ahead.clone())
+        let a = ahead_read();
+        a.kept.then(|| a.ahead.clone())
     };
     let Some(held) = held else {
         ask_once(ranges);
@@ -553,7 +553,7 @@ pub(super) fn ask_rest(ranges: &[(usize, usize)]) {
     // (Read, not taken: holding only its own pages ([`hold_pages`]), this
     // asking lets other threads ask meanwhile, and the journal goes on
     // answering them for what `ask_ahead` asked.)
-    let mut ahead = journal().ahead.clone();
+    let mut ahead = ahead_read().ahead.clone();
     merge_ahead(&mut ahead);
     // The ranges it asks about: those `ask_ahead` left, held until the
     // answers are in the journal.
@@ -594,20 +594,15 @@ pub(super) fn ask_rest(ranges: &[(usize, usize)]) {
         merge_ahead(&mut ahead);
     }
     note_hot(&written);
-    let mut j = journal_mut();
-    // A number of its own, and the one this asking stands under: between
-    // the two parts another thread may have asked about a range of the
-    // second, copied it, and the title written it since. Under the first
-    // part's number that write was older than the copy, and never copied.
+    // Commit written pages into shards before exposing `ahead` / `KEPT`.
     let now = next_asking();
-    j.ahead_asked = now;
-    for (page, parts) in written {
-        j.note(page, parts, now);
-    }
+    note_pages(written, now);
+    let mut a = ahead_write();
+    a.ahead_asked = now;
     let kept = !ahead.is_empty();
-    j.kept = kept;
+    a.kept = kept;
     KEPT.store(kept, std::sync::atomic::Ordering::Release);
-    j.ahead = ahead;
+    a.ahead = ahead;
 }
 
 /// The submission's one asking stands no longer: its refreshes are done,
@@ -616,11 +611,11 @@ pub(crate) fn ask_once_end() {
     if !kept() {
         return;
     }
-    let mut j = journal_mut();
-    if j.kept {
-        j.kept = false;
+    let mut a = ahead_write();
+    if a.kept {
+        a.kept = false;
         KEPT.store(false, std::sync::atomic::Ordering::Release);
-        j.ahead.clear();
+        a.ahead.clear();
     }
 }
 
@@ -631,23 +626,24 @@ pub(crate) fn wrote(at: usize, len: usize) {
     if !kept() || len == 0 {
         return;
     }
-    let mut j = journal_mut();
-    if !j.kept || len == 0 {
-        return;
+    let mut pages: Vec<(usize, u16)> = (at / PAGE..at.saturating_add(len).div_ceil(PAGE))
+        .map(|page| (page, WHOLE))
+        .collect();
+    for (_, others) in elsewhere(at, len) {
+        for other in others {
+            pages.push((other / PAGE, WHOLE));
+        }
     }
     let now = next_asking();
+    note_pages(pages, now);
+    let mut a = ahead_write();
+    if !a.kept {
+        return;
+    }
     // What is copied from now on counts as copied after these writes (fork
     // PR 410): answers older than the writes in them made every refresh
     // until the next asking copy the pages again.
-    j.ahead_asked = now;
-    for page in at / PAGE..at.saturating_add(len).div_ceil(PAGE) {
-        j.note(page, WHOLE, now);
-    }
-    for (_, others) in elsewhere(at, len) {
-        for other in others {
-            j.note(other / PAGE, WHOLE, now);
-        }
-    }
+    a.ahead_asked = now;
 }
 
 /// The blocks of `[at, at + len)` whose pages the title shows at other
@@ -686,8 +682,13 @@ fn ask_run(pieces: &[(usize, usize)], asked: &mut Vec<(usize, usize)>, written: 
 /// it). `None` if the kernel would have to be asked.
 pub(crate) fn asked(start: usize, end: usize) -> Option<(u64, Vec<(usize, u64)>)> {
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
-    let j = journal();
-    j.ahead_contains(first, last).then(|| (j.ahead_asked, j.written_in(first, last)))
+    let asked_at = {
+        let a = ahead_read();
+        a.ahead_contains(first, last).then_some(a.ahead_asked)?
+    };
+    let mut out = Vec::with_capacity(last.saturating_sub(first).min(16));
+    written_in_shards(first, last, &mut out);
+    Some((asked_at, out))
 }
 
 /// The pages of `[start, end)` (whole pages) as last written, for pages
@@ -713,15 +714,19 @@ pub(crate) fn writes_into(start: usize, end: usize, guarded: bool, out: &mut Vec
     }
     let (first, last) = (start / PAGE, end.div_ceil(PAGE));
     // Asked ahead with the submission's other ranges: the journal has it.
-    let ahead = |j: &Journal, out: &mut Vec<(usize, u64)>| -> Option<u64> {
-        if j.ahead_contains(first, last) {
-            j.written_in_into(first, last, out);
-            Some(j.ahead_asked)
+    let ahead = |first: usize, last: usize, out: &mut Vec<(usize, u64)>| -> Option<u64> {
+        let asked_at = {
+            let a = ahead_read();
+            a.ahead_contains(first, last).then_some(a.ahead_asked)
+        };
+        if let Some(asked_at) = asked_at {
+            written_in_shards(first, last, out);
+            Some(asked_at)
         } else {
             None
         }
     };
-    if let Some(known) = ahead(&journal(), out) {
+    if let Some(known) = ahead(first, last, out) {
         return Some(known);
     }
     // Read-only since an asking noted it: the bits first, then the journal.
@@ -731,14 +736,13 @@ pub(crate) fn writes_into(start: usize, end: usize, guarded: bool, out: &mut Vec
             tally(2, 1);
             crate::faultbook::note(crate::faultbook::What::Known, first, last, 0);
         }
-        let j = journal();
-        j.written_in_into(first, last, out);
+        written_in_shards(first, last, out);
         return Some(next_asking());
     }
     // Asked, and the answer noted, with the range held: nothing else asks
     // about any of it in between.
     let _range = Asking::hold(first, last);
-    if let Some(known) = ahead(&journal(), out) {
+    if let Some(known) = ahead(first, last, out) {
         return Some(known);
     }
     let mut guards_asked = false;
@@ -770,19 +774,12 @@ pub(crate) fn writes_into(start: usize, end: usize, guarded: bool, out: &mut Vec
     };
     if pages.is_empty() {
         // Nothing to note: the others may go on reading.
-        let j = journal();
-        j.written_in_into(first, last, out);
+        written_in_shards(first, last, out);
         return Some(next_asking());
     }
-    let now = {
-        let mut j = journal_mut();
-        let now = next_asking();
-        for &(page, parts) in &pages {
-            j.note(page, parts, now);
-        }
-        j.written_in_into(first, last, out);
-        now
-    };
+    let now = next_asking();
+    note_pages(pages.iter().copied(), now);
+    written_in_shards(first, last, out);
     // Noted: what the guards made clean of it is known by its bits from
     // now on. (The range is still held: no other asking of any of it came
     // between.)

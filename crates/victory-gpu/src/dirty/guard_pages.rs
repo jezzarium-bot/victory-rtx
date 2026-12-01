@@ -1128,8 +1128,6 @@ pub(crate) fn landing(at: usize, len: usize) {
 /// Returns the note's number, and for each 64 KiB block noted the number of
 /// the block's last write before (0: none is known).
 pub(crate) fn landed_beside(pages: &[usize], spans: &[(usize, usize)]) -> (u64, Vec<(usize, u64)>) {
-    let mut before = Vec::with_capacity(spans.len());
-    let noted;
     // The same pages at other addresses: copies of the memory there have not
     // what was put in either.
     let elsewhere: Vec<(usize, Vec<usize>)> = spans.iter().flat_map(|&(at, len)| elsewhere(at, len)).collect();
@@ -1145,27 +1143,21 @@ pub(crate) fn landed_beside(pages: &[usize], spans: &[(usize, usize)]) -> (u64, 
             }
         }
     }
-    {
-        let mut j = journal_mut();
-        let now = next_asking();
-        noted = now;
-        let mut blocks: Vec<(usize, u16)> = Vec::with_capacity(spans.len());
-        for &page in pages {
-            let (block, part) = (page / PARTS, 1u16 << (page % PARTS));
-            match blocks.last_mut() {
-                Some((last, parts)) if *last == block => *parts |= part,
-                _ => blocks.push((block, part)),
-            }
-        }
-        for (block, parts) in blocks {
-            before.push((block, j.note(block, parts, now)));
-        }
-        for (_, others) in &elsewhere {
-            for other in others {
-                j.note(other / PAGE, WHOLE, now);
-            }
+    let now = next_asking();
+    let noted = now;
+    let mut blocks: Vec<(usize, u16)> = Vec::with_capacity(spans.len());
+    for &page in pages {
+        let (block, part) = (page / PARTS, 1u16 << (page % PARTS));
+        match blocks.last_mut() {
+            Some((last, parts)) if *last == block => *parts |= part,
+            _ => blocks.push((block, part)),
         }
     }
+    let extra: Vec<usize> = elsewhere
+        .iter()
+        .flat_map(|(_, others)| others.iter().map(|other| other / PAGE))
+        .collect();
+    let before = note_pages_with_before(&blocks, &extra, now);
     for &(at, len) in spans {
         // A placed texture there changes with no descriptor written.
         crate::descriptor::host::remapped(at, len);
@@ -1374,8 +1366,8 @@ pub(crate) fn guard_ahead(ranges: &[(usize, usize)]) {
         .collect();
     {
         // What the kernel answered stands in the journal.
-        let j = journal();
-        pieces.retain(|&(first, last)| !j.ahead_contains(first, last));
+        let a = ahead_read();
+        pieces.retain(|&(first, last)| !a.ahead_contains(first, last));
     }
     if pieces.len() < 2 {
         return;
@@ -1406,12 +1398,8 @@ pub(crate) fn guard_ahead(ranges: &[(usize, usize)]) {
     }
     drop(g);
     if !written.is_empty() {
-        let mut j = journal_mut();
         let now = next_asking();
-        for &page in &written {
-            j.note(page, WHOLE, now);
-        }
-        drop(j);
+        note_pages(written.iter().map(|&page| (page, WHOLE)), now);
         publish(&written);
     }
 }

@@ -31,8 +31,8 @@ pub(crate) use guard_pages::{
 pub(crate) use guard_pages::test_books;
 #[allow(unused_imports)]
 pub(crate) use journal::{
-    JournalRead, PAGE, Tracked, kept, nothing_new_in, parts_written, parts_written_into,
-    read_journal, track,
+    JournalRead, PAGE, Tracked, journal_fast_path_stats, kept, nothing_new_in, parts_written,
+    parts_written_into, read_journal, track,
 };
 #[allow(unused_imports)]
 pub(crate) use write_watch::{
