@@ -33,6 +33,8 @@ mod cores;
 pub mod descriptor;
 pub mod device;
 #[cfg(windows)]
+mod dirty;
+#[cfg(windows)]
 mod draw;
 pub mod dxgi;
 #[cfg(windows)]
