@@ -1,6 +1,7 @@
 //! Repository maintenance. Run with `cargo xtask <command>`.
 
 mod policy;
+mod report;
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,12 +27,28 @@ enum Cmd {
     },
     /// Point git at .githooks/ so every commit runs the policy check.
     InstallHooks,
+    /// Summarize JSONL frame telemetry and captured PNG screenshots from a run directory.
+    Report {
+        /// Path to a run directory (containing telemetry.jsonl / frame-*.png) or a telemetry JSONL file.
+        run: PathBuf,
+        /// Optional baseline run directory to compare performance deltas and frame PSNR/MAE against.
+        #[arg(long)]
+        baseline: Option<PathBuf>,
+        /// Format tables in GitHub Markdown instead of plain terminal output.
+        #[arg(long)]
+        markdown: bool,
+    },
 }
 
 fn main() -> Result<()> {
     let root = workspace_root();
     match Cli::parse().command {
         Cmd::Policy { staged } => policy::run(&root, staged),
+        Cmd::Report {
+            run,
+            baseline,
+            markdown,
+        } => report::run(&run, baseline.as_deref(), markdown),
         Cmd::InstallHooks => {
             let status = Command::new("git")
                 .args(["config", "core.hooksPath", ".githooks"])

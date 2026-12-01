@@ -961,7 +961,10 @@ extern "system" fn present(
     }
     let frame = FRAMES.fetch_add(1, Ordering::Relaxed) + 1;
     #[cfg(windows)]
-    crate::streamline::title_presents(frame);
+    {
+        crate::telemetry::record_frame(frame);
+        crate::streamline::title_presents(frame);
+    }
     if frame.is_power_of_two() {
         let (draws, dispatches) = crate::list::take_counts();
         #[cfg(windows)]

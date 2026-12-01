@@ -142,6 +142,10 @@ pub(crate) struct DiagConfig {
     pub(crate) trail: bool,
     pub(crate) tearing: bool,
     pub(crate) sweep: bool,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) telemetry_path: Option<std::path::PathBuf>,
+    #[cfg_attr(not(all(windows, feature = "diagnostics")), allow(dead_code))]
+    pub(crate) capture_every: u64,
 }
 
 /// Complete typed runtime configuration for `victory-gpu`.
@@ -410,6 +414,12 @@ impl GpuConfig {
                 trail: on("VICTORY_TRAIL", &mut var),
                 tearing: s("VICTORY_TEARING", &mut var).is_none_or(|v| v.trim() != "0"),
                 sweep: on("VICTORY_SWEEP", &mut var),
+                telemetry_path: s("VICTORY_TELEMETRY", &mut var)
+                    .map(|p| p.trim().to_owned())
+                    .filter(|p| !p.is_empty())
+                    .map(std::path::PathBuf::from),
+                capture_every: parse_num::<u64>(s("VICTORY_CAPTURE_EVERY", &mut var).as_deref())
+                    .unwrap_or(0),
             },
         }
     }

@@ -281,6 +281,16 @@ pub(crate) fn summary() -> String {
     METRICS.format_summary()
 }
 
+/// Returns cumulative `(l0_bytes, rebar_bytes, vram_bytes)` placed across the 3 tiers.
+#[allow(dead_code)]
+pub(crate) fn tier_bytes() -> (u64, u64, u64) {
+    (
+        METRICS.l0_bytes.load(Ordering::Relaxed),
+        METRICS.rebar_bytes.load(Ordering::Relaxed),
+        METRICS.vram_bytes.load(Ordering::Relaxed),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

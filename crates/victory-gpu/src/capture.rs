@@ -152,7 +152,9 @@ pub(crate) fn wanted(n: u64) -> bool {
     // run, so single frames cannot be compared between runs).
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);
     let in_world = world_on() && first != u64::MAX && n > first && (n - first).is_multiple_of(8);
-    folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world)
+    let every = crate::config::get().diag.capture_every;
+    let periodic = every > 0 && n > 0 && n.is_multiple_of(every);
+    folder().is_some() && (n.is_power_of_two() || listed(n) || before_world || in_world || periodic)
 }
 
 /// Saves 8-bit RGBA or BGRA rows (`pitch` bytes apart) as frame `n`.

@@ -94,6 +94,7 @@ pub mod signature;
 #[cfg(windows)]
 pub mod streamline;
 mod switch;
+pub(crate) mod telemetry;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod ab;
 #[cfg(windows)]
