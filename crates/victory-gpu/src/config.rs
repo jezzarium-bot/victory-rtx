@@ -91,6 +91,8 @@ pub(crate) struct MemoryConfig {
     pub(crate) memory_card_mb: Option<u64>,
     pub(crate) exact_back: bool,
     pub(crate) exact_pool_mb: Option<u64>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) spans_quick: bool,
 }
 
 /// CPU dirty-page tracking (`MEM_WRITE_WATCH` + `PAGE_READONLY` guards).
@@ -383,6 +385,11 @@ impl GpuConfig {
                 ),
                 exact_back: on("VICTORY_EXACT_BACK", &mut var),
                 exact_pool_mb: parse_num::<u64>(s("VICTORY_EXACT_POOL_MB", &mut var).as_deref()),
+                spans_quick: match s("VICTORY_SPANS_QUICK", &mut var).as_deref().map(str::trim) {
+                    Some("1") => true,
+                    Some("0") => false,
+                    _ => hybrid_uma,
+                },
             },
             dirty: DirtyConfig {
                 page_parts: on("VICTORY_PAGE_PARTS", &mut var),

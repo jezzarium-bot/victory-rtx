@@ -198,6 +198,7 @@ pub(crate) fn record_frame(frame: u64) {
         (0, 0, 0)
     };
     let (fast_hits, fast_misses) = crate::dirty::journal_fast_path_stats();
+    let (dedup_skip, dedup_emit) = crate::draw::cache::dedup_stats();
     let (tier1_bytes, tier2_bytes, tier3_bytes) = crate::shadow::policy::tier_bytes();
     let snap = CountersSnapshot {
         draws: crate::draw::drawn(),
@@ -205,8 +206,8 @@ pub(crate) fn record_frame(frame: u64) {
         dropped: crate::draw::dropped_now(),
         fast_hits,
         fast_misses,
-        dedup_skip: 0,
-        dedup_emit: 0,
+        dedup_skip,
+        dedup_emit,
         vram_used_mb,
         vram_budget_mb,
         ram_avail_mb,

@@ -364,6 +364,10 @@ pub(crate) struct State {
     host_roots: [usize; 2],
     host_heaps: [usize; 2],
     host_heaps_set: bool,
+    /// Per-list cached root parameter bindings (`[graphics, compute]`).
+    bind_cache: [cache::BindCache; 2],
+    /// Per-list cached input-assembler vertex/index buffer bindings.
+    ia_cache: cache::IaCache,
     /// Tables made afresh in this list: (table, slot count, contents) → first
     /// dynamic slot.
     fresh_tables: std::collections::HashMap<(u64, u32, u64), FreshTable, std::hash::BuildHasherDefault<crate::host::AddressHash>>,
@@ -574,6 +578,9 @@ impl State {
         self.host_roots = [0; 2];
         self.host_heaps = [0; 2];
         self.host_heaps_set = false;
+        self.bind_cache[0].invalidate();
+        self.bind_cache[1].invalidate();
+        self.ia_cache.invalidate();
         self.fresh_tables.clear();
         self.root_srv_slots.clear();
         self.root_uav_slots.clear();
@@ -856,6 +863,12 @@ impl State {
         self.host_roots = [0; 2];
         self.host_heaps = [0; 2];
         self.host_heaps_set = false;
+        self.bind_cache[0].invalidate();
+        self.bind_cache[1].invalidate();
+        self.ia_cache.invalidate();
+        self.bind_cache[0].invalidate();
+        self.bind_cache[1].invalidate();
+        self.ia_cache.invalidate();
         if self.topology_set {
             self.set_topology(list, self.topology);
         }
@@ -1124,6 +1137,7 @@ impl<T, const N: usize> std::ops::DerefMut for Few<T, N> {
 
 mod bakes;
 mod bindless;
+pub(crate) mod cache;
 mod descriptors;
 
 #[cfg(test)]
