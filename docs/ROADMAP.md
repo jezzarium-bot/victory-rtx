@@ -10,8 +10,8 @@ Target hardware baseline: Intel Core i5-12600KF (6c/12t), ~27 GB RAM + 4 GB page
 ## Phase 0 — Fork Setup, Hardware Probes, Baseline & Cherry-Picks
 - [x] Clone `d:\foxhound` (`7281175`) to `d:\victory-rtx`, set `upstream` and `vi-nvidia` remotes
 - [x] Initialize `docs/ROADMAP.md`, `docs/PROGRESS.md`, `docs/ARCHITECTURE-RTX.md`, `docs/BENCHMARKS.md`
-- [ ] Verify baseline release & `diag` builds and full test suites (`victory-*`)
-- [ ] Run RTX 5070 Ti D3D12, `inplace`, ReBAR (`GPU_UPLOAD`), DXR Tier 1.1, and Streamline probes
+- [x] Verify baseline release & `diag` builds and full test suites (`victory-*`)
+- [x] Run RTX 5070 Ti D3D12, `inplace`, ReBAR (`GPU_UPLOAD`), DXR Tier 1.1, and Streamline probes
 - [ ] Cherry-pick `108a897` (XMem physical page-ID recycling)
 - [ ] Cherry-pick `e179a70` (Epoch-validated texture reads)
 - [ ] Cherry-pick `e1dc770` (GPU compute texture detiling, `VICTORY_GPU_DETILE`)
