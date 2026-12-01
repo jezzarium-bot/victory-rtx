@@ -55,34 +55,38 @@ fn committed_buffer(
     res.ok_or_else(windows::core::Error::empty)
 }
 
-fn copy_and_wait(
-    device: &ID3D12Device,
-    queue: &ID3D12CommandQueue,
-    fence: &ID3D12Fence,
+struct ProbeRig {
+    device: ID3D12Device,
+    queue: ID3D12CommandQueue,
+    fence: ID3D12Fence,
     event: HANDLE,
-    fence_val: &mut u64,
-    allocator: &ID3D12CommandAllocator,
-    list: &ID3D12GraphicsCommandList,
-    dst: &ID3D12Resource,
-    dst_off: u64,
-    src: &ID3D12Resource,
-    src_off: u64,
-    bytes: u64,
-) -> windows::core::Result<f64> {
-    // SAFETY: valid D3D12 objects and buffer ranges.
-    unsafe {
-        let t0 = Instant::now();
-        allocator.Reset()?;
-        list.Reset(allocator, None)?;
-        list.CopyBufferRegion(dst, dst_off, src, src_off, bytes);
-        list.Close()?;
-        queue.ExecuteCommandLists(&[Some(list.cast()?)]);
-        *fence_val += 1;
-        queue.Signal(fence, *fence_val)?;
-        fence.SetEventOnCompletion(*fence_val, event)?;
-        WaitForSingleObject(event, 20_000);
-        device.GetDeviceRemovedReason()?;
-        Ok(t0.elapsed().as_secs_f64() * 1e3)
+    allocator: ID3D12CommandAllocator,
+    list: ID3D12GraphicsCommandList,
+    fence_val: u64,
+}
+
+impl ProbeRig {
+    unsafe fn copy_and_wait(
+        &mut self,
+        dst: &ID3D12Resource,
+        src: &ID3D12Resource,
+        bytes: u64,
+    ) -> windows::core::Result<f64> {
+        // SAFETY: valid D3D12 objects and buffer ranges.
+        unsafe {
+            let t0 = Instant::now();
+            self.allocator.Reset()?;
+            self.list.Reset(&self.allocator, None)?;
+            self.list.CopyBufferRegion(dst, 0, src, 0, bytes);
+            self.list.Close()?;
+            self.queue.ExecuteCommandLists(&[Some(self.list.cast()?)]);
+            self.fence_val += 1;
+            self.queue.Signal(&self.fence, self.fence_val)?;
+            self.fence.SetEventOnCompletion(self.fence_val, self.event)?;
+            WaitForSingleObject(self.event, 20_000);
+            self.device.GetDeviceRemovedReason()?;
+            Ok(t0.elapsed().as_secs_f64() * 1e3)
+        }
     }
 }
 
@@ -156,16 +160,25 @@ fn main() -> windows::core::Result<()> {
             opt16.GPUUploadHeapSupported.as_bool(),
         );
 
-        let queue: ID3D12CommandQueue = device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
-            Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
-            ..Default::default()
-        })?;
-        let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
-        let event = CreateEventW(None, false, false, None)?;
-        let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
-        let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None)?;
-        list.Close()?;
-        let mut fence_val = 0u64;
+        let mut rig = ProbeRig {
+            device: device.clone(),
+            queue: device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                Type: D3D12_COMMAND_LIST_TYPE_DIRECT,
+                ..Default::default()
+            })?,
+            fence: device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?,
+            event: CreateEventW(None, false, false, None)?,
+            allocator: device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?,
+            list: {
+                let a: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)?;
+                let l: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &a, None)?;
+                l.Close()?;
+                l
+            },
+            fence_val: 0,
+        };
+        rig.list = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &rig.allocator, None)?;
+        rig.list.Close()?;
 
         // 1. Test OpenExistingHeapFromAddress / Address1 on MEM_WRITE_WATCH private memory
         let dev3 = device.cast::<ID3D12Device3>()?;
@@ -208,7 +221,7 @@ fn main() -> windows::core::Result<()> {
                 4 * K64 as u64,
                 D3D12_RESOURCE_STATE_COPY_DEST,
             )?;
-            let ms = copy_and_wait(&device, &queue, &fence, event, &mut fence_val, &allocator, &list, &rb, 0, &placed, 0, 4 * K64 as u64)?;
+            let ms = rig.copy_and_wait(&rb, &placed, 4 * K64 as u64)?;
             let mut rb_ptr = std::ptr::null_mut();
             rb.Map(0, None, Some(&mut rb_ptr))?;
             let read_ok = std::slice::from_raw_parts(rb_ptr.cast::<u8>(), 4 * K64).iter().all(|&b| b == 0x3C);
@@ -225,7 +238,7 @@ fn main() -> windows::core::Result<()> {
             up.Map(0, None, Some(&mut up_ptr))?;
             std::ptr::write_bytes(up_ptr.cast::<u8>(), 0xA7, K64);
             up.Unmap(0, None);
-            let _ = copy_and_wait(&device, &queue, &fence, event, &mut fence_val, &allocator, &list, &placed, 0, &up, 0, K64 as u64)?;
+            let _ = rig.copy_and_wait(&placed, &up, K64 as u64)?;
             let write_ok = std::slice::from_raw_parts(mem_ptr, K64).iter().all(|&b| b == 0xA7);
             println!("  Hardware GPU read from OpenExistingHeapFromAddress1: {read_ok} ({ms:.2} ms), write back to CPU RAM: {write_ok}");
         }
@@ -263,7 +276,7 @@ fn main() -> windows::core::Result<()> {
                     sec_bytes,
                     D3D12_RESOURCE_STATE_COMMON,
                 )?;
-                let copy_l0_ms = copy_and_wait(&device, &queue, &fence, event, &mut fence_val, &allocator, &list, &vram, 0, &placed, 0, sec_bytes)?;
+                let copy_l0_ms = rig.copy_and_wait(&vram, &placed, sec_bytes)?;
 
                 let up = committed_buffer(
                     &device,
@@ -271,7 +284,7 @@ fn main() -> windows::core::Result<()> {
                     sec_bytes,
                     D3D12_RESOURCE_STATE_GENERIC_READ,
                 )?;
-                let copy_up_ms = copy_and_wait(&device, &queue, &fence, event, &mut fence_val, &allocator, &list, &vram, 0, &up, 0, sec_bytes)?;
+                let copy_up_ms = rig.copy_and_wait(&vram, &up, sec_bytes)?;
                 println!(
                     "64 MiB GPU pull -> VRAM: OpenExistingHeapFromFileMapping={copy_l0_ms:.2} ms ({:.1} GB/s), D3D12_HEAP_TYPE_UPLOAD={copy_up_ms:.2} ms ({:.1} GB/s)",
                     (sec_bytes as f64 / 1e9) / (copy_l0_ms / 1e3),
@@ -281,7 +294,7 @@ fn main() -> windows::core::Result<()> {
             windows_sys::Win32::Foundation::CloseHandle(com_sec);
         }
 
-        let _ = CloseHandle(event);
+        let _ = CloseHandle(rig.event);
     }
     Ok(())
 }
